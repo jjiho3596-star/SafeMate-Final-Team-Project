@@ -1,0 +1,21 @@
+# SafeMate 공통 Python 패키지 (검증 버전: Windows 11 · Python 3.14 · .venv-xpu, 2026-11)
+# 아래 RAG 패키지 버전은 safety_rag.py의 RAG_PACKAGES와 같습니다. (safemate_setup.py가 두 목록이 같은지 확인)
+#
+# PyTorch는 환경마다 빌드가 달라 이 파일에 넣지 않습니다. 먼저 환경에 맞는 torch를 설치하세요.
+#   - Google Colab(NVIDIA T4): CUDA 빌드 torch가 이미 설치되어 있으므로 따로 설치하지 않습니다.
+#   - NVIDIA GPU 컴퓨터(학교 GPU 컴퓨터 등): https://pytorch.org/get-started/locally/ 에서 CUDA 버전에 맞는 명령을 고릅니다.
+#   - Intel Arc GPU(XPU): pip install torch --index-url https://download.pytorch.org/whl/xpu
+#   - CPU만 있는 컴퓨터: pip install torch --index-url https://download.pytorch.org/whl/cpu
+# Ollama와 qwen2.5:3b 모델은 pip 패키지가 아닙니다. README의 환경별 설치 순서를 따르세요.
+langgraph==1.2.24
+langchain-community==0.4.2
+langchain-core==1.8.4
+langchain-text-splitters==1.1.3
+langchain-huggingface==1.2.3
+langchain-chroma==1.1.0
+chromadb==1.5.9
+sentence-transformers==5.2.0
+transformers==4.57.6
+pypdf==6.21.4
+pdfplumber==0.11.11
+filelock>=3.16,<5
