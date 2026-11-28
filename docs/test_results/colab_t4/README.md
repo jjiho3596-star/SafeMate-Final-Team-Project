@@ -47,6 +47,30 @@
   - 재측정 사유 안내
 - **재측정 사유 문자 깨짐**: 2차 기록의 `rerun_reason`(한국어)이 Colab 셸에서 깨진 문자로 저장됐다. 노트북에서 UTF-8 실행 설정을 넣고 사유를 영어·숫자로 쓰도록 안내한다.
 
+## 패키지 의존성 충돌 경고 분석
+
+- `pip install -r requirements.txt` 셀에서 pip가 의존성 충돌 경고를 냈다. 아래는 사용자가 설치 화면에서 확인한 항목의 요약이다. 경고 원문 전체와 Colab 기본 패키지의 정확한 버전·요구 범위는 받지 못했다.
+- SafeMate 쪽 원인은 이 노트북(Windows)의 같은 검증 버전 설치에서 `importlib.metadata`로 의존성을 따라가 확인했다.
+- 결론: 충돌은 모두 Colab에 미리 설치된 패키지(SafeMate가 쓰지 않음)의 요구 범위와 SafeMate 검증 버전 사이에서 났다. SafeMate가 쓰는 패키지는 모두 검증 버전으로 설치됐다.
+
+| Colab 기본 패키지 → 충돌 대상 | SafeMate 쪽 원인 (검증 버전 기준) | 현재 SafeMate 기능 영향 | 향후 Gradio 통합 영향 |
+|---|---|---|---|
+| google-colab → requests | `langchain-community 0.4.2`가 `requests>=2.32.5`를 요구해 requests가 바뀜 | 영향 없음. SafeMate는 google-colab을 쓰지 않는다. 노트북의 결과 내려받기(`google.colab.files`)도 정상 동작했다 | 낮음. Colab 노트북 기능에만 해당 |
+| gradio-client → huggingface-hub | `transformers 4.57.6`이 `huggingface-hub<1.0,>=0.34.0`을 요구(설치 0.36대) | 영향 없음. MiniLM 내려받기·색인·검색 정상(RAG 31청크, 테스트 통과) | **높음.** Gradio를 붙이면 gradio-client가 이 huggingface-hub 범위와 맞는지 확인해야 한다 |
+| gradio → huggingface-hub, pillow | huggingface-hub는 위와 같음. `pdfplumber 0.11.11`이 `Pillow>=13.0.0`을 요구 | 영향 없음. 지금은 gradio를 쓰지 않는다(requirements에 없음, 이 노트북에는 미설치) | **높음.** Colab 기본 gradio를 그대로 쓰면 huggingface-hub·pillow 요구 범위와 충돌한다. 6단계에서 SafeMate 검증 버전과 맞는 gradio 버전을 정해 함께 검증해야 한다 |
+| tweepy → oauthlib | `chromadb` → `kubernetes`가 `oauthlib>=4.0.0`을 요구 | 영향 없음. tweepy를 쓰지 않는다 | 없음 |
+| diffusers → huggingface-hub | gradio-client와 같은 원인(transformers의 huggingface-hub<1.0) | 영향 없음. diffusers를 쓰지 않는다 | 없음(Gradio와 무관) |
+| google-adk → opentelemetry-api, opentelemetry-sdk | `chromadb 1.5.9`가 opentelemetry-api·sdk를 요구(이 노트북 설치 1.45.2) | 영향 없음. google-adk를 쓰지 않는다 | 없음 |
+
+- 현재 기능에 영향이 없다는 근거는 모두 같은 Colab 런타임의 결과다.
+  - setup 패키지 점검: 검증 버전과 모두 일치
+  - 오프라인 테스트 4종 통과
+  - 임베딩 `cuda:0`, RAG 색인 31청크
+  - 대표 흐름 LV1 6/6
+- **처리**: `requirements.txt`와 `safety_rag.RAG_PACKAGES`의 검증 버전은 바꾸지 않는다.
+  - Gradio 관련 의존성(huggingface-hub·pillow와 gradio·gradio-client 버전)은 6단계 Gradio 통합 때 해결하고 검증한다.
+  - 그 밖의 경고는 SafeMate 실행과 무관해 기록만 남긴다.
+
 ## 아직 검증하지 않은 환경
 
 - 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA GPU 컴퓨터, CPU 전용 PyTorch 빌드 컴퓨터

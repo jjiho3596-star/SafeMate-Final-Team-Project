@@ -215,3 +215,5 @@ python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData     
 - [SafeMate_AB_Interface.md](SafeMate_AB_Interface.md): A·B 공통 인터페이스 명세(2장 B기능 계약)
 - [docs/5단계_인수인계.md](docs/5단계_인수인계.md): 5단계 개발 기록·결함 이력·복원 순서
 - [docs/test_results/5-6/README.md](docs/test_results/5-6/README.md): 5-6단계 실제 환경 측정 결과
+- [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md): Google Colab T4 실측 결과와 패키지 의존성 경고 분석
+- [docs/5단계_개발종료보고서.md](docs/5단계_개발종료보고서.md): 5단계 개발 종료 보고서(남은 검증 사항, 6단계 인수인계)

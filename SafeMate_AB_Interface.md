@@ -1092,7 +1092,7 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 |---|---|---|
 | **B기능 통합** | 팀원 브랜치 `feature/living`에 구현. 이 브랜치에는 미통합이라 운영 기본값 `b_runner=None`(준비 중 안내) | 원본 코드·테스트 검토, 2장 계약 대조, `build_graph(b_runner=…, b_executor=…, b_index=…)`로 연결해 통합 테스트 |
 | B 실행 함수 멱등성 | 가짜 함수로 호출 횟수만 확인 | B 테스트에서 같은 `action_id` 두 번 실행 시 기록 1회 |
-| Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 6단계. 설치는 별도 승인 |
+| Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 6단계. 설치는 별도 승인. Colab 기본 gradio·gradio-client와 SafeMate 검증 버전(huggingface-hub `<1.0`·pillow `>=13`) 사이의 의존성 경고가 있어, 맞는 gradio 버전을 정해 함께 검증한다([docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)) |
 | 동시 요청(버튼 연타) | 순차 호출만 확인. 일정 저장은 파일 잠금·멱등성으로 보호 | Gradio queue와 함께 검증 |
 | **원격 실행 환경** | Google Colab T4는 검증함(4.2). 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PyTorch 빌드는 **미검증** | 같은 노트북 절차·`safemate_setup.py --ollama-probe --run-tests`로 실측 |
 | A→B 연속 LLM 지연, 생활 지원 의도 분류(실제 Qwen) | 실측 안 함 | B 연결 후 |
