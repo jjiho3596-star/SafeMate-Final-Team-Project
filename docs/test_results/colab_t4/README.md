@@ -1,7 +1,7 @@
 # Google Colab NVIDIA T4 실제 환경 검증 (공개용 사본)
 
 - 측정일: 2026-11-29 (KST)
-- 방법: [notebooks/SafeMate_Colab.ipynb](../../../notebooks/SafeMate_Colab.ipynb)(커밋 `c5bd969` 시점 노트북)를 사용자가 Colab T4 런타임에서 실행
+- 방법: 사용자가 [notebooks/SafeMate_Colab.ipynb](../../../notebooks/SafeMate_Colab.ipynb)를 Colab T4 런타임에서 실행. 실행한 노트북은 `c5bd969`의 노트북에 사용자가 설치 셀의 zstd 설치·`which ollama`를 더한 버전이다(Colab에서 저장한 커밋 `4eb1896`).
 - 코드: 두 측정 기록 모두 커밋 `c5bd969`, 작업 트리 변경 없음(`dirty_paths` 비어 있음)
 - 환경: Linux, Python 3.13.16, PyTorch 2.14.1+cu130, LangGraph 1.2.24, Ollama `qwen2.5:3b`, NVIDIA Tesla T4(VRAM 14.6GiB, compute 7.5, 드라이버 13.0)
 - 이 결과는 이 노트북(Windows, Intel Arc 140T)의 5-6 측정과 장치가 달라 [5-6 결과](../5-6/README.md)와 합치지 않는다.
