@@ -1074,6 +1074,7 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 | 기존 L층(LV10b·c·d) | 3단계 L1 6/8(다중 턴 답변 형식 오류 2), L2 3/3(실제 Open-Meteo·RAG·Qwen), 그래프 L 3/3 |
 | 장치 | 임베딩 auto → xpu, cpu 지정 → cpu, cuda 지정 → 실패(종료 코드 1, 이 PC에 CUDA 없음) |
 | Ollama 추론 장치 | 기본 설정은 CPU(Arc 140T를 통합 GPU로 제외). 프로세스에 `OLLAMA_IGPU_ENABLE=1`을 준 `ollama serve`에서 GPU 적재(`gpu_memory_full`, `ollama ps` 100% GPU)를 확인했다. 일정 이해 응답 시간 중앙값은 12.4초에서 9.85초로 약 21% 줄었다 |
+| (2026-11-29) Google Colab NVIDIA T4 | 커밋 `c5bd969`, Python 3.13.16, torch 2.14.1+cu130. 임베딩 auto → `cuda:0` Tesla T4(384차원). Ollama CUDA 백엔드, 37/37 계층 GPU 적재(`gpu_memory_full`). 오프라인 테스트 4종 통과. 대표 흐름 LV1 6/6(승인 저장 3/3, 거절 불변 3/3, 재조회·별도 프로세스 영속성 6/6, S1 0, 턴 중앙값 6.75초). 그 전 1차 측정 6회는 모델 설치 전 실행으로 환경 오류. 결과: [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md) |
 
 ## 4.3 실제 모델·환경에서 확인한 한계
 
@@ -1093,7 +1094,7 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 | B 실행 함수 멱등성 | 가짜 함수로 호출 횟수만 확인 | B 테스트에서 같은 `action_id` 두 번 실행 시 기록 1회 |
 | Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 6단계. 설치는 별도 승인 |
 | 동시 요청(버튼 연타) | 순차 호출만 확인. 일정 저장은 파일 잠금·멱등성으로 보호 | Gradio queue와 함께 검증 |
-| **원격 실행 환경** | Google Colab T4, 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PyTorch 빌드는 **미검증**. CUDA 선택은 가짜 torch Mock으로만 확인 | `notebooks/SafeMate_Colab.ipynb`, `safemate_setup.py --ollama-probe --run-tests`로 실측 |
+| **원격 실행 환경** | Google Colab T4는 검증함(4.2). 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PyTorch 빌드는 **미검증** | 같은 노트북 절차·`safemate_setup.py --ollama-probe --run-tests`로 실측 |
 | A→B 연속 LLM 지연, 생활 지원 의도 분류(실제 Qwen) | 실측 안 함 | B 연결 후 |
 | `A_OLLAMA_MODEL`·`B_OLLAMA_MODEL` | 미구현 | B 모델이 정해지면 결정 |
 | 체크포인터 | `InMemorySaver`(프로그램 종료 시 대화 상태 사라짐). 승인한 일정은 JSON 저장소에 영구 저장 | 필요하면 6단계에서 재검토 |

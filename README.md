@@ -21,7 +21,7 @@
 | A 3단계 `outing_decision.py` | qwen2.5:3b 의도 이해 → 날씨·RAG 도구 호출 → 근거 검증 답변·외출 시각 제안 | 구현·실측 |
 | 4단계 `safemate_graph.py` | A·B 공통 LangGraph: 승인 `interrupt()` → `execute` 노드에서만 실행, 중복 실행 방지 | 구현·실측 |
 | 5단계 일정 기능 | 일정 조회·등록·변경·취소·완료, 충돌·보호 일정 확인, 날씨 조건 확인, JSON 영구 저장(`schedule_store.py`·`schedule_service.py`·`schedule_agent.py`) | 구현·실측 |
-| 5단계 장치 자동 선택 `device_utils.py` | 임베딩 CUDA → XPU → CPU 자동 선택, Ollama 추론 장치 별도 보고 | 구현(이 노트북의 XPU·CPU 지정만 실측, CUDA·CPU 전용 빌드 미검증) |
+| 5단계 장치 자동 선택 `device_utils.py` | 임베딩 CUDA → XPU → CPU 자동 선택, Ollama 추론 장치 별도 보고 | 구현(이 노트북의 XPU·CPU 지정, Google Colab T4의 CUDA 실측. 학교 NVIDIA GPU 컴퓨터·CPU 전용 빌드 미검증) |
 | B기능 생활 지원 | 팀원 브랜치 `feature/living`에 구현, **이 브랜치에는 아직 통합하지 않음** | 미통합(그래프에 연결 자리만 있음) |
 | Gradio 화면 | 다음 단계 | 미구현(콘솔 실행기 `run_safemate.py`로 같은 그래프 실행) |
 
@@ -74,13 +74,18 @@ $env:OLLAMA_IGPU_ENABLE = '1'; ollama serve
 ### 2) Google Colab (NVIDIA T4)
 
 `notebooks/SafeMate_Colab.ipynb`를 Colab에서 열고 `런타임 → T4 GPU`를 고른 뒤 위에서부터 실행한다.
-노트북 순서는 다음과 같다(설치 셀은 직접 실행).
+노트북 순서는 다음과 같다(설치 셀은 직접 실행). 단계가 실패하면 그 셀에서 멈추므로, 멈춘 셀부터 다시 실행한다.
 
-1. 저장소 받기
-2. `pip install -r requirements.txt` (torch는 Colab 기본 CUDA 빌드 사용)
-3. Ollama 설치·`ollama serve`·`ollama pull qwen2.5:3b`
-4. 점검·장치 실측·대표 흐름 실행
-5. 결과 내려받기
+1. GPU 확인
+2. 저장소 받기
+3. `pip install -r requirements.txt` (torch는 Colab 기본 CUDA 빌드 사용)
+4. zstd 설치 → Ollama 설치·설치 확인 → `ollama serve` 준비 확인 → `ollama pull qwen2.5:3b`·다운로드 확인
+5. 초기 모델 준비: 첫 호출을 미리 보내 GPU 적재를 끝내고 확인한다(첫 호출은 1분 넘게 걸릴 수 있음).
+6. 환경 점검 → 장치 실측 → 대표 흐름 체험·측정 (같은 런타임에서 다시 측정하면 `RERUN_REASON`에 영어·숫자 사유 필요)
+7. 결과 내려받기 (원본이므로 공개할 때는 환경 정보를 가린 사본 사용)
+
+- 검증: 2026-11-29 Colab T4(Python 3.13.16, torch 2.14.1+cu130)에서 커밋 `c5bd969` 기준 대표 흐름 6/6을 확인했다. 결과는 [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)에 있다.
+- 노트북의 준비·확인 단계는 이 검증 뒤에 보완했다. 보완한 노트북은 아직 Colab에서 다시 실행하지 않았다.
 
 ### 3) 학교 NVIDIA GPU 컴퓨터 · 그 밖의 NVIDIA GPU 컴퓨터
 
@@ -107,6 +112,7 @@ python run_safemate.py                       # 실제 일정 파일(.safemate/sc
 ```
 
 - `safemate_setup.py`는 패키지 설치·모델 내려받기를 하지 않고, 빠진 것을 명령으로 안내한다. 결과는 `.safemate/setup_report.json`에 남는다.
+- `--ollama-probe`를 주면 qwen2.5:3b를 짧게 실제로 호출하고, 그 호출이 실패하면 점검 전체를 실패로 본다. 모델을 처음 올릴 때는 시간 상한을 넘을 수 있으므로, 먼저 한 번 호출한 뒤 다시 확인한다.
 - `--device cpu|xpu|cuda`로 임베딩 장치를 직접 정할 수 있다(기본 `auto`).
 - `run_safemate.py` 명령: `/승인`, `/거절`, `/끝`(생활 지원 상담 끝내기), `/상태`, `/종료`
 - 일정 파일 위치는 환경변수 `SAFEMATE_SCHEDULE_PATH`로 바꿀 수 있다.
@@ -133,6 +139,7 @@ SafeMate> '시장 장보기' 일정을 내일 오후 5시로 바꿔 저장했어
 | `python test_safemate_graph.py` | 그래프 구조·승인·거절·중복 실행 방지·A·B 분리 | 48개, 45 통과, 3 건너뜀 |
 | `python test_outing_decision.py` | 3단계 이해·도구·답변 검증 | 146개, 143 통과, 3 건너뜀 (`--device xpu` 147개, 145 통과) |
 | `python test_live_integration.py` | 실측 판정 도구 자체의 검사(M·I층) | 94개, 78 통과, 16 건너뜀 |
+| `python test_safemate_setup.py` | 환경 점검의 Ollama 판정(실제 호출 실패 시 점검 실패) | 5개 통과 (Colab 실측 뒤 추가) |
 
 - 기본 실행은 실제 LLM·네트워크를 쓰지 않는다(가상 LLM·가상 예보 사용, `test_live_integration.py`는 네트워크 차단 장치로 확인).
 - 정적 검사: `py_compile` 통과. Pyright **표준 모드**에서 기존 테스트 코드의 오류 1건이 남아 있다(`test_schedule.py` AG56의 `results` possibly unbound, 동작 영향 없음). basic 모드에서는 보고되지 않는다.
@@ -163,6 +170,12 @@ python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData     
 - **결함 수정**: 실측에서 찾은 프로그램 결함은 재현한 뒤 최소로 고치고 회귀 테스트를 더했다. 예: 날씨 조건 누락 카드, 조건부 취소가 이동 카드로 바뀜, 일정 이름을 지역으로 오인, 지역 미확정 카드.
 - **모델 한계**: qwen2.5:3b의 의미 판단 오류는 남아 있다(위임 표현 미인식, 조건부·이력 오분류, 시계 의역 등). Python 근거 확인과 확인 질문이 카드를 보류할 뿐 정답률을 높이지는 않는다. 묶음별 정답률은 결과 문서에 실패를 포함해 그대로 적었다.
 - **GPU 비교**: Intel Arc 140T에서 Ollama를 GPU(Vulkan)로 실행했을 때 일정 이해 응답 시간 중앙값이 12.4초에서 9.85초로 약 21% 줄었다(LV9 8문장 × 3회, 판단 결과는 같음).
+- **Google Colab NVIDIA T4** (2026-11-29, 커밋 `c5bd969`, 결과 [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md))
+  - 임베딩은 `cuda:0` Tesla T4를 자동 선택했다. Ollama는 CUDA 백엔드로 37/37 계층을 GPU에 적재했다.
+  - 대표 흐름 6/6: 승인 3회 저장, 거절 3회 파일 불변, 재조회·별도 프로세스 영속성, S1 0
+  - 턴 응답 시간 중앙값은 6.75초, 일정 이해 중앙값은 3.9초다.
+  - 그 전에 실행한 1차 측정 6회는 모델을 받기 전에 실행해 **환경 오류**로 기록됐다(실행 0회, 프로그램 결함 아님).
+  - 오프라인 테스트 4종도 Colab에서 모두 통과했다.
 
 ## 안전 설계
 
@@ -179,8 +192,8 @@ python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData     
 ## 한계와 미검증 사항
 
 - B기능(생활 지원) 통합과 Gradio 화면은 다음 단계다. 지금은 생활 지원 요청에 "준비 중" 안내만 한다.
-- **미검증 환경**: Google Colab T4, 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA GPU 컴퓨터, CPU 전용 PyTorch 빌드 컴퓨터에서는 아직 실행하지 않았다(노트북·점검 스크립트만 준비).
-  - CUDA 임베딩과 NVIDIA에서의 Ollama GPU 추론은 실측하지 않았다.
+- **미검증 환경**: 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA GPU 컴퓨터, CPU 전용 PyTorch 빌드 컴퓨터에서는 아직 실행하지 않았다.
+  - Google Colab T4는 검증했다(실측 요약). Colab 결과가 학교 컴퓨터 검증을 대신하지는 않는다.
   - CPU 동작은 이 노트북의 XPU 빌드 PyTorch에 `--device cpu`를 준 결과이며, CPU 전용 빌드 검증을 대신하지 않는다.
 - 3B 모델이라 다음 판단은 자주 틀린다. 이 경우 질문하거나 보류하며, 정답률을 보장하지 않는다.
   - 위임 표현

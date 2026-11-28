@@ -86,5 +86,6 @@
   - qwen2.5:3b의 의미 판단 오류는 다음과 같다: 위임 표현 미인식, 조건부·이력 오분류, 시계 의역, 제목·소요 시간 오기재, 3단계 다중 턴 답변 형식 오류.
   - 이런 오류가 나도 Python 근거 확인·확인 질문이 카드 생성을 보류한다. 프롬프트 개선은 후보 v1·v2를 평가했으나 회귀가 있어 v0을 유지했다.
 - **미검증**
-  - Google Colab T4·학교 NVIDIA GPU 컴퓨터·다른 NVIDIA PC에서의 CUDA 임베딩과 Ollama GPU 추론은 아직 실행하지 않았다. `notebooks/SafeMate_Colab.ipynb`와 `safemate_setup.py`로 확인할 예정이다.
+  - 학교 NVIDIA GPU 컴퓨터·다른 NVIDIA PC·CPU 전용 PyTorch 빌드에서는 아직 실행하지 않았다.
+  - (2026-11-29 갱신) Google Colab NVIDIA T4는 따로 검증했다: CUDA 임베딩, Ollama CUDA 37/37 계층, 대표 흐름 6/6. 장치가 달라 이 표에 합치지 않고 [colab_t4/README.md](../colab_t4/README.md)에 적었다.
   - B기능과의 실제 통합도 아직 검증하지 않았다.
