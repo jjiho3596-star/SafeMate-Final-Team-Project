@@ -36,7 +36,8 @@ ROOT = Path(__file__).resolve().parent
 REQUIREMENTS = ROOT / "requirements.txt"
 REPORT_PATH = ROOT / ".safemate" / "setup_report.json"
 MIN_PYTHON = (3, 11)            # 학교 GPU 컴퓨터 강의 커널(3.11)까지 지원 (프로젝트 설정)
-OFFLINE_TESTS = ("test_schedule.py", "test_safemate_graph.py", "test_outing_decision.py", "test_live_integration.py")
+OFFLINE_TESTS = ("test_schedule.py", "test_safemate_graph.py", "test_outing_decision.py", "test_live_integration.py",
+                 "test_safemate_setup.py")
 TEST_TIMEOUT = 1200             # 테스트 파일 하나의 시간 상한(초, 프로젝트 설정)
 OK, WARN, FAIL, SKIP = "통과", "주의", "실패", "건너뜀"
 
@@ -138,19 +139,31 @@ def ollama_hints(report: dict[str, Any], embedding_device: str | None) -> list[s
             hints.append("Ollama가 CPU로 추론합니다. GPU가 없는 컴퓨터라면 정상이며 응답이 느릴 수 있습니다.")
     if state == "not_loaded":
         hints.append("모델이 아직 메모리에 없어 추론 장치를 모릅니다. --ollama-probe로 짧은 실제 호출 뒤 다시 확인하세요.")
+    probe = report.get("probe") or {}
+    if probe and probe.get("status") != "ok":
+        # (Colab T4 실측) 첫 호출은 모델을 GPU에 올리고 준비하느라 오래 걸린다(적재 58초 + 첫 응답 지연으로 120초 상한 초과).
+        hints.append(f"처음 호출은 모델을 메모리에 올리느라 시간 상한을 넘을 수 있습니다. 'ollama run {model} \"안녕\"'으로 모델을 먼저 "
+                     "한 번 호출한 뒤 --ollama-probe로 다시 확인하세요.")
     return hints
 
 
 def check_ollama(probe: bool, embedding_device: str | None) -> dict[str, Any]:
-    """서버 실행·모델 설치는 필수, 추론 장치는 기록과 안내만 한다."""
+    """서버 실행·모델 설치는 필수다. (Colab T4 실측 보완) --ollama-probe로 실제 호출을 요청했으면 그 호출의 성공(verdict.ok)까지
+    필수로 본다. 요청하지 않았으면 기존처럼 서버·모델만 본다. 추론 장치(GPU 적재 여부)는 기록과 안내만 한다."""
     import device_utils as du
     report = du.ollama_report(probe=probe)
     before, after = report.get("before") or {}, report.get("after") or {}
+    verdict = report.get("verdict") or {}
+    called = report.get("probe") or {}
     ready = bool(report.get("server_running") and report.get("model_installed"))
+    if probe:
+        ready = ready and verdict.get("ok") is True
     message = (f"{report.get('server')} {report.get('model')} | 서버 {report.get('server_running')} | 모델 {report.get('model_installed')}"
                f" | 호출 전 {before.get('state')}" + (f" | 호출 후 {after.get('state')}" if after else ""))
+    if called and called.get("status") != "ok":
+        message += f" | 실제 호출 실패: {called.get('status')} ({called.get('seconds')}초)"
     return item("Ollama", OK if ready else FAIL, message, hints=ollama_hints(report, embedding_device),
-                verdict=report.get("verdict"), cli=report.get("cli"))
+                verdict=verdict or None, probe=called or None, cli=report.get("cli"))
 
 
 # %% 4. 공식 PDF RAG 색인 준비
