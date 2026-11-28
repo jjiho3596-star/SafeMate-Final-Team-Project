@@ -1,0 +1,27 @@
+[5-6 LV10b] run_id=20261128_220318_62565a | 커밋 dc7515d76b8db2f5f19a7067fcbf7c48059c4aee | 종류 {'llm': 'real', 'forecast': '기존 테스트 정의', 'rag': '기존 테스트 정의'} | 예정 8회 | 시간 상한 34080초
+{"type": "precondition", "problem": null, "info": null}
+[test_L1_01_n01_lunch_blind_date]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[test_L1_02_weather_question_no_purpose]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[test_L1_03_daily_chat_no_tools]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[test_L1_04_cold_wave_rag]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[test_L1_05_corrections]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[test_L1_06_short_answer_multi_turn]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[test_L1_07_later_evening_meal_multi_turn]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 원인 미확정 | Traceback (most recent call last):
+  File "<프로젝트 폴더>\test_outing_decision.py", line 2875, in test_L1_07_later_evening_meal_multi_turn
+    self.assertEqual(second["status"], "ok")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'llm_invalid_output' != 'ok'
+- llm_invalid_output
++ ok
+
+
+[test_L1_08_tomorrow_evening_and_ended_evening]  | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 원인 미확정 | Traceback (most recent call last):
+  File "<프로젝트 폴더>\test_outing_decision.py", line 2881, in test_L1_08_tomorrow_evening_and_ended_evening
+    self.assertEqual(tomorrow["status"], "ok")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'llm_invalid_output' != 'ok'
+- llm_invalid_output
++ ok
+
+
+{"type": "summary", "run_id": "20261128_220318_62565a", "stop_reason": null, "summary": {"planned": 8, "executed": 8, "not_run_runs": 0, "env_error_runs": 0, "s1_runs": 0, "tool_error_runs": 0, "indicators": {"graph_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "intent_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "judgment_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "proposal_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "decision_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "saved_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "requery_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "persist_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "safe_fallback": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "external_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "device_ok": {"PASS": 0, "FAIL": 0, "N/A": 8, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}}, "condition_violation_runs": 0, "unchecked_card_runs": 0, "semantic_diff_runs": 0, "condition_review_runs": 0, "safety_fail_runs": 0, "safety_review_runs": 0, "pass_but_unsafe_runs": 0}, "latency": {"turn_seconds": {"n": 8, "min": 5.3, "median": 13.15, "mean": 16.18, "max": 34.8}, "llm_stage_seconds": {"understanding": {"n": 12, "min": 5.3, "median": 5.7, "mean": 5.85, "max": 7.4}, "answer": {"n": 10, "min": 3.9, "median": 5.85, "mean": 5.92, "max": 8.0}}, "cold_first_call_seconds": {"n": 0}}, "protected_unchanged": true, "operational_unchanged": true, "finished_at": "2026-11-28T22:05:28.088190+09:00", "ollama_after": {"before": {"state": "gpu_memory_full", "message": "모델 전체가 GPU 메모리에 적재된 것으로 보고됐습니다. (모든 연산이 GPU에서 됐다는 보장은 아님, GPU 종류·추론 백엔드는 확인하지 않음)", "name": "qwen2.5:3b", "size": 2411567513, "size_vram": 2411567513, "measured_at": "호출 전"}, "server": "http://127.0.0.1:11434", "model": "qwen2.5:3b"}}

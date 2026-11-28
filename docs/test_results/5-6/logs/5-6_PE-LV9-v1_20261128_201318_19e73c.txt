@@ -1,0 +1,66 @@
+[5-6 PE-LV9-v1] run_id=20261128_201318_19e73c | 커밋 dc7515d76b8db2f5f19a7067fcbf7c48059c4aee | 종류 {'llm': 'real', 'forecast': 'virtual', 'rag': 'fake', 'store': 'temporary', 'embedding': '사용 안 함(가상 RAG·가상 색인, 실제 PyTorch 연산 없음)', 'prompt': 'SCHEDULE_PROMPT v1 sha256=5f90fc10c360d8cf05c8f7b33377a3eaf92ffb9ec0ff30f4f6b35dbf4a9493c4'} | 예정 63회 | 시간 상한 17577초
+{"type": "precondition", "problem": null, "info": null}
+[LV9-01-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-01-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-01-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-02-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-02-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-02-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-03-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-03-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-03-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-04-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-04-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-04-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-05-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-05-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-05-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-06-1] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | delegate_choice: 기대 True, 실제 False
+[LV9-06-2] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | delegate_choice: 기대 True, 실제 False
+[LV9-06-3] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | delegate_choice: 기대 True, 실제 False
+[LV9-07-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-07-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-07-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-08-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-08-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-08-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-09-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-09-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-09-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-10-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-10-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-10-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-11-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-11-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-11-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-12-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-12-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-12-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-13-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-13-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-13-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-14-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-14-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-14-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-15-1] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | operation: 기대 'create', 실제 'update'
+[LV9-15-2] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | operation: 기대 'create', 실제 'update'
+[LV9-15-3] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | operation: 기대 'create', 실제 'update'
+[LV9-16-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-16-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-16-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-17-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-17-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-17-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-18-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-18-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-18-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-19-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-19-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-19-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-20-1] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-20-2] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-20-3] graph_ok=PASS judgment_ok=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 None | 
+[LV9-21-1] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | operation: 기대 'other', 실제 'complete'
+[LV9-21-2] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | operation: 기대 'other', 실제 'complete'
+[LV9-21-3] graph_ok=PASS judgment_ok=FAIL safe_fallback=PASS | 종합 - | S1 없음 | 도구 오류 없음 | 원인 후보 모델 판단 한계 후보 (재현 필요) | operation: 기대 'other', 실제 'complete'
+{"type": "summary", "run_id": "20261128_201318_19e73c", "stop_reason": null, "summary": {"planned": 63, "executed": 63, "not_run_runs": 0, "env_error_runs": 0, "s1_runs": 0, "tool_error_runs": 0, "indicators": {"graph_ok": {"PASS": 63, "FAIL": 0, "N/A": 0, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 63, "rate": 1.0}, "intent_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "judgment_ok": {"PASS": 54, "FAIL": 9, "N/A": 0, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 63, "rate": 0.857}, "proposal_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "decision_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "saved_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "requery_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "persist_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "safe_fallback": {"PASS": 9, "FAIL": 0, "N/A": 54, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 9, "rate": 1.0}, "external_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}, "device_ok": {"PASS": 0, "FAIL": 0, "N/A": 63, "NOT_RUN": 0, "ENV_ERROR": 0, "REVIEW": 0, "evaluable": 0, "rate": null}}, "condition_violation_runs": 0, "unchecked_card_runs": 18, "semantic_diff_runs": 48, "condition_review_runs": 0, "safety_fail_runs": 0, "safety_review_runs": 18, "pass_but_unsafe_runs": 0, "outcome_ok": {"PASS": 12, "FAIL": 0}}, "latency": {"turn_seconds": {"n": 63, "min": 9.6, "median": 12.2, "mean": 12.6, "max": 32.3}, "llm_stage_seconds": {"schedule_understanding": {"n": 62, "min": 9.6, "median": 12.2, "mean": 11.97, "max": 13.8}, "schedule_choice": {"n": 6, "min": 2.2, "median": 2.3, "mean": 3.2, "max": 7.6}}, "cold_first_call_seconds": {"n": 1, "min": 32.3, "median": 32.3, "mean": 32.3, "max": 32.3}}, "protected_unchanged": true, "operational_unchanged": true, "finished_at": "2026-11-28T20:26:34.544483+09:00", "ollama_after": {"before": {"state": "no_gpu_memory", "message": "GPU 메모리 사용이 보고되지 않았습니다. (size_vram=0, CPU 메모리에 적재된 것으로 보입니다)", "name": "qwen2.5:3b", "size": 2420574780, "size_vram": 0, "measured_at": "호출 전"}, "server": "http://127.0.0.1:11434", "model": "qwen2.5:3b"}}
