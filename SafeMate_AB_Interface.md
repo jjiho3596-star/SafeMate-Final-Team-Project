@@ -1,9 +1,18 @@
 # SafeMate A·B기능 공통 인터페이스 명세서
 
-- 기준일: 2026-11-25 (4단계 공통 LangGraph 구현 반영)
-- 기준 코드: `a_outing.py`(1단계), `safety_rag.py`(2단계), `outing_decision.py`(3단계), `safemate_graph.py`(4단계, 커밋 `4a2338e`)
-- 1·2·3단계 파일은 4단계에서 바꾸지 않았습니다. (커밋 `c4e2ca0`과 SHA-256 동일)
-- 이번 개정(4단계 현행화)에서 고친 곳
+- 기준일: 2026-11-29 (5단계 일정 기능·장치 자동 선택·실제 환경 측정 반영)
+- 기준 코드: `feature/outing` 커밋 `3b34ee8`(운영 코드·측정 도구), `8fe0fd4`(실행 환경 파일)
+  - 1단계 `a_outing.py`, 2단계 `safety_rag.py`, 3단계 `outing_decision.py`, 4단계 `safemate_graph.py`
+  - 5단계 `schedule_store.py`·`schedule_service.py`·`schedule_agent.py`·`device_utils.py`
+- `a_outing.py`·`safety_rag.py`는 5단계에서도 바꾸지 않았습니다(커밋 `c4e2ca0`과 git blob 동일).
+  - `outing_decision.py`는 5단계에서 기존 계약을 유지한 채 확장·결함 수정만 했습니다(1.3의 '변경 ③').
+- **이번 개정(5단계 반영)에서 고친 곳**
+  - **2장: 바꾸지 않았습니다.** B 공개 인터페이스·봉투·승인 규칙은 이전에 전달한 그대로입니다.
+  - 머리말: 함수 표와 B기능 상태(팀원 브랜치 구현, 미통합)
+  - 1장: 1.3에 5단계 변경 ③(일정 연결용 확장 함수, 일정 의도 5개, 숫자 해석 보완)을 추가했습니다. 기존 공개 함수·반환 키는 그대로입니다.
+  - 3장: 일정 상담 노드(`schedule_node`), State 추가 칸, 일정 작업 4종, 승인 카드 내용 확인, 장치 자동 선택·`runtime_report()`, 3.7을 실제 구현으로 바꾸고, 3.10(일정 기능 계약)을 새로 썼습니다.
+  - 4장: 5단계 테스트와 5-6 실제 환경 측정 결과, 아직 검증하지 않은 사항으로 다시 썼습니다.
+- 이전 개정(4단계 현행화, 2026-11-25)에서 고친 곳
   - **1장·2장: 바꾸지 않았습니다.** A 공개 함수·반환 규격과 B 공개 인터페이스는 이전에 전달한 그대로입니다.
   - 3장: 실제 구현에 맞춰 다시 썼습니다. (State, 노드, 조건부 분기, interrupt·Command 승인, 중복 실행 방지, A·B 독립 설정, 앱 함수, 5단계 `apply_outing_change()` 계약, B 담당자 확인 사항)
   - 4장: 실제 테스트 결과와 아직 검증하지 않은 사항을 나눠 적었습니다. (실제 Qwen 일정 변경 분류 한계, B기능 미연결 포함)
@@ -18,7 +27,7 @@
 
 - [구현됨]은 Mock 테스트 기준입니다.
 - 실제 Ollama·Open-Meteo·Intel XPU로 어디까지 확인했는지는 4장 표에 따로 적었습니다.
-- **B기능 코드가 아직 없으므로 실제 A·B 통합은 검증하지 않았습니다.** 4단계 그래프의 B 연결부는 2장 계약을 지키는 가짜 B로만 확인했습니다.
+- **B기능은 팀원 브랜치 `feature/living`에 구현되어 있지만 이 브랜치(`feature/outing`)에 아직 통합하지 않았습니다.** 그래서 실제 A·B 통합은 검증하지 않았습니다. 그래프의 B 연결부는 2장 계약을 지키는 가짜 B로만 확인했습니다.
 
 B기능 담당자는 **2장만 AI에게 전달해도** 상담 함수와 모의 실행 함수를 만들 수 있게 썼습니다.
 2장에서 A기능 쪽 정보가 필요한 부분(공통 승인 데이터 구조)은 2장 안에 다시 적어 두었습니다.
@@ -27,12 +36,13 @@ B기능 담당자는 **2장만 AI에게 전달해도** 상담 함수와 모의 �
 |---|---|---|---|
 | A 1단계 | `get_outing_weather()`, `resolve_city_coordinates()`, `parse_outing_time()` | [구현됨] | A기능 |
 | A 2단계 | `configure_embedding_device()`, `prepare_safety_index()`, `search_safety_guidance()` | [구현됨] | A기능 |
-| A 3단계 | `run_outing_decision()` | [구현됨] | A기능 |
-| B 상담 | `run_living_support()` | [제안] | B기능 담당 |
-| B 모의 실행 | `execute_living_action()` | [제안] | B기능 담당 |
-| 4단계 공통 | `build_graph()`, `send_message()`, `press_button()`, `end_consultation()` 등 (LangGraph 그래프, 승인·거절 처리) | [구현됨] (3장) | 통합 담당 |
-| 5단계 | `apply_outing_change()` (승인된 가상 일정 변경 저장) | [제안] (3.7) | 통합 담당 |
-| 6단계 | Gradio 화면, 최종 통합 | [제안] (3.6) | 통합 담당 |
+| A 3단계 | `run_outing_decision()`, (5단계 확장) `run_outing_decision_with_schedule()` | [구현됨] (1.3) | A기능 |
+| B 상담 | `run_living_support()` | [제안] (팀원 브랜치에 구현, 이 브랜치에 미통합) | B기능 담당 |
+| B 모의 실행 | `execute_living_action()` | [제안] (팀원 브랜치에 구현, 이 브랜치에 미통합) | B기능 담당 |
+| 4단계 공통 | `build_graph()`, `send_message()`, `press_button()`, `end_consultation()`, `runtime_report()` 등 (LangGraph 그래프, 승인·거절 처리) | [구현됨] (3장) | 통합 담당 |
+| 5단계 일정 | `run_schedule_request()`(일정 상담), `ScheduleStore`(JSON 저장소), `apply_schedule_action()`·`apply_outing_change()`(승인 후 저장), `link_outing_proposal()`(A 제안 → 일정 연결) | [구현됨] (3.7·3.10) | 통합 담당 |
+| 5단계 장치 | `select_embedding_device()`, `select_torch_device()`, `ollama_report()` (CUDA → XPU → CPU 자동 선택, Ollama 추론 장치 별도 보고) | [구현됨] (3.6·3.10) | 통합 담당 |
+| 6단계 | Gradio 화면, 최종 통합 | [제안] (3.6). 같은 앱 함수를 쓰는 콘솔 실행기 `run_safemate.py`는 [구현됨] | 통합 담당 |
 
 ---
 
@@ -157,7 +167,7 @@ LLM 호출은 요청당 최대 4회입니다. 보통 이해 1회 + 답변 1회�
 | `detail_code` | str \| None | 구체적 이유. 예: `missing_fields`, `intent_unclear`, `city_needs_input`, `answer_verification`, `connection_refused`, `model_missing`, `device` |
 | `message` | str | 개발자용 상태 설명 (화면용 아님) |
 | `route` | str | LangGraph 분기 이름 (아래 표) |
-| `intent` | str \| None | `weather_question`, `outing_consultation`, `safety_guidance`, `schedule_change`, `daily_conversation`, `living_support` |
+| `intent` | str \| None | `weather_question`, `outing_consultation`, `safety_guidance`, `schedule_change`, `daily_conversation`, `living_support`, (5단계) 일정 의도 `schedule_query`·`schedule_create`·`schedule_cancel`·`schedule_complete`·`schedule_history` |
 | `answer` | str | **어르신에게 보여 줄 최종 문장** (항상 비어 있지 않음). 순서: 답변 본문 → `[공식 안전 안내]` 원문 인용 → `[확인한 예보]`(Python 작성) → 필요한 질문 1개 |
 | `outing_request` | dict | 정규화한 지역·날짜·시간대·시각 등 |
 | `conversation_state` | dict | 다음 턴에 넘길 A 상태. 항상 dict. 오류 턴에 무엇을 돌려주는지는 아래 '오류 턴의 대화 상태' 표 |
@@ -185,6 +195,7 @@ LLM 호출은 요청당 최대 4회입니다. 보통 이해 1회 + 답변 1회�
 | `weather_question`, `outing_consultation`, `safety_guidance`, `daily_conversation` | 답변 완료 | `answer` 표시 |
 | `schedule_change` | 일정 비교 완료 | `requires_user_confirmation`이면 승인 노드로 |
 | `living_support` | 생활 지원 요청으로 이해함 (도구 미실행) | B기능으로 넘김 |
+| (5단계) `schedule_query`, `schedule_create`, `schedule_cancel`, `schedule_complete`, `schedule_history` | 일정 관리 요청으로 이해함 (날씨·RAG 미실행, `decision.kind="schedule_handoff"`) | 일정 저장소가 연결된 그래프는 `schedule_node`로 넘김 (3.2). 연결하지 않으면 `answer`(일정 기능 안내) 표시 |
 | `needs_clarification` | `status == "needs_input"` | `answer`(질문) 표시 후 다음 발화를 기다림 |
 | `error` | 입력·설정·이해 LLM·색인 준비 오류, 또는 답변 단계 LLM 실패 후 Python 대체 답변 | `answer` 표시, 필요하면 재시도 안내. `conversation_state`는 그대로 저장 |
 
@@ -266,7 +277,7 @@ A는 일정을 실제로 바꾸지 않습니다. 파일을 쓰지 않고, 보호
   - 오늘로 봅니다. 그 시간대가 오늘 이미 끝났으면 날짜를 다시 묻습니다.
   - 시간대 범위(저녁 18~21시 등)는 SafeMate 프로젝트 설정이며, 공식 기상 구분이 아닙니다.
 
-### 연동 측이 알아야 할 변경 ② 2차 실측 결함 수정 (이번)
+### 연동 측이 알아야 할 변경 ② 2차 실측 결함 수정 (3단계)
 
 공개 함수 시그니처, 최상위 반환 키 26개, `decision` 키 7개, `route` 값, LLM 호출 상한, 승인 전 실행 금지는 **바뀌지 않았습니다.**
 
@@ -291,6 +302,24 @@ A는 일정을 실제로 바꾸지 않습니다. 파일을 쓰지 않고, 보호
 - 조회한 지역이 아닌 특별·광역시(서울·부산·대구·인천·광주·대전·울산·세종)의 날씨를 단정하면 검증 실패입니다.
   - 도·시군 이름은 검사하지 않습니다. (4장 한계)
 - 기온과 체감온도, mm와 %의 혼동은 기존 숫자 검사(`verify_answer` 4번: 항목 이름·단위·예보 값 대조)가, 조회하지 않은 시간대는 시각 검사(5·6번)가, 조회하지 않은 항목은 8번이 막습니다.
+
+### 연동 측이 알아야 할 변경 ③ 5단계 일정 기능 연결 [구현됨]
+
+`run_outing_decision()`의 **인자 목록·순서, 최상위 반환 키 26개, `decision` 키 7개**는 바뀌지 않았습니다(A01 테스트). 일정 저장소를 연결한 그래프만 아래 확장 함수를 씁니다.
+
+```text
+run_outing_decision_with_schedule(request: dict | str, *, device: str | None = None, index=None,
+                                  conversation_state: dict | None = None, schedule_hint: list | None = None,
+                                  schedule_handoff: bool = True) -> dict
+```
+
+| 바뀐 점 | 연동 측 영향 |
+|---|---|
+| 일정 의도 5개(`schedule_query`·`schedule_create`·`schedule_cancel`·`schedule_complete`·`schedule_history`)를 추가했습니다. 두 함수 모두 이해 LLM 1회 뒤 날씨·RAG 없이 `route` = 의도로 돌려줍니다. | `decision.kind="schedule_handoff"`, `decision.answer_source="handoff"`(새 값), `llm.rules_applied`·`tool_trace`에 `schedule_handoff`. 승인 제안은 만들지 않습니다 |
+| `schedule_hint`: 저장된 일정 요약 `[{"title", "date", "time"}]`(최대 8개)를 이해 단계 자료로 넘깁니다. | 일정을 가리키는 말을 알아보는 데만 씁니다. 저장·변경하지 않습니다 |
+| `schedule_handoff=True`면 기존 `schedule_change`(날씨 비교)도 일정 단계로 넘깁니다. 날씨·외출 질문이지만 일정 변경일 수 있으면 `llm.rules_applied`에 `schedule_recheck_suggested`를 남깁니다(의도는 바꾸지 않음). | 그래프가 일정 이해 LLM에 한 번 더 판단을 맡깁니다(3.2) |
+| 숫자 해석 보완: 분 앞 한자어 수('삼십 분', '한 시간 삼십 분' → 90분)를 읽고(`normalize_minute_words`), 시간 뒤 분은 더합니다('1시간 120분' → 180분). 하나로 정할 수 없는 표현('두세 시간'·'쉰두 시간'·'한 시간 하고 30분')은 일부만 읽지 않고 확인 불가로 둡니다(`unreadable_number`). | 출발 여유 시간(`parse_lead_text`)이 잘못된 부분 값 대신 `None`이 됩니다. 일정 서비스도 같은 규칙을 씁니다 |
+| `run_outing_decision()`(확장 아님)은 `schedule_handoff=False`로 동작합니다. | 저장소 미연결 그래프·기존 호출의 `schedule_change` 동작은 이전과 같습니다 |
 
 ### Ollama 설정 (환경변수, 요청마다 읽음)
 
@@ -628,9 +657,12 @@ def check_living_result(result: dict) -> None:
 
 | 절 | 상태 | 코드 |
 |---|---|---|
-| 3.1~3.6 공통 State·노드·분기·승인·독립 설정·앱 함수 | **[구현됨]** | `safemate_graph.py`, 테스트 `test_safemate_graph.py` (커밋 `4a2338e`) |
-| 3.6 중 Gradio 화면 자체 | [제안] (6단계) | 없음. 화면은 3.6의 앱 함수만 부르면 됨 |
-| 3.7 5단계 `apply_outing_change()` | [제안] (5단계) | 없음. 4단계는 주입 자리만 있음 |
+| 3.1~3.6 공통 State·노드·분기·승인·독립 설정·앱 함수 | **[구현됨]** | `safemate_graph.py`, 테스트 `test_safemate_graph.py`(4단계 `4a2338e`), 일정 연결 `test_schedule.py`(5-4 `e11b2e1`), 장치 자동 선택(5-5 `b944135`) |
+| 3.6 중 Gradio 화면 자체 | [제안] (6단계) | 없음. 화면은 3.6의 앱 함수만 부르면 됨. 같은 앱 함수를 쓰는 콘솔 실행기 `run_safemate.py`는 있음 |
+| 3.7 A 제안의 일정 연결과 `apply_outing_change()` | **[구현됨]** (5단계) | `schedule_service.link_outing_proposal()`·`apply_outing_change()` |
+| 3.10 일정 기능 계약 | **[구현됨]** (5단계) | `schedule_agent.py`, `schedule_service.py`, `schedule_store.py` |
+
+- 저장소를 연결하지 않은 그래프(`build_graph()`에 `schedule_store`를 주지 않음)는 4단계와 같은 노드 6개 그래프입니다(GR01 테스트가 4단계 Mermaid와 글자 단위로 비교).
 
 수업 4장 체크리스트 대응 [구현됨]
 
@@ -650,10 +682,13 @@ class SafeMateState(TypedDict, total=False):
     control: Literal["end_consultation"] | None   # 화면의 '상담 끝내기' 버튼
     a_conversation_state: dict | None            # A 전용 (run_outing_decision만 읽고 씀)
     b_conversation_state: dict | None            # B 전용 (run_living_support만 읽고 씀)
-    active_feature: Literal["B"] | None          # B가 추가 질문 중이면 "B"
+    schedule_conversation_state: dict | None     # (5단계) S 전용 (run_schedule_request만 읽고 씀, 일정 자체는 담지 않음)
+    active_feature: Literal["B", "S"] | None     # B가 추가 질문 중이면 "B", 일정 상담(초안)이 진행 중이면 "S"
     handoff_context: dict | None                 # A→B로 넘기는 정보 {"source", "user_goal"} (대화 상태 아님)
-    feature: Literal["A", "B", "system"] | None  # 이번 턴을 처리한 쪽
-    last_result: dict | None                     # A·B 원본 결과 (JSON 사본)
+    feature: Literal["A", "B", "S", "system"] | None  # 이번 턴을 처리한 쪽
+    turn_hops: int                               # (5단계) 이번 턴의 a_node ↔ schedule_node 넘김 횟수 (상한 1)
+    routing: dict | None                         # (5단계) 모델이 처음 고른 의도·재확인 여부·최종 경로 기록
+    last_result: dict | None                     # A·B·S 원본 결과 (JSON 사본)
     view: dict | None                            # to_common_view() 결과
     answer: str                                  # 화면에 보여 줄 최종 문장
     pending_action: dict | None                  # 승인을 기다리는 공통 봉투(2.4) 하나
@@ -666,12 +701,12 @@ class SafeMateState(TypedDict, total=False):
 | 규칙 | 내용 |
 |---|---|
 | 턴마다 비우는 칸 | `intake`가 `control`, `handoff_context`, `feature`, `last_result`, `view`, `answer`, `approval_decision`, `execution_result`를 비웁니다 |
-| thread에 남는 칸 | 두 대화 상태, `active_feature`, `action_log`, `executed_action_ids` |
-| A·B 상태 분리 | 서로 합치거나 넘기지 않습니다. A가 B로 넘길 때는 `handoff_context`만 넘깁니다 |
+| thread에 남는 칸 | 세 대화 상태(A·B·S), `active_feature`, `action_log`, `executed_action_ids` |
+| A·B·S 상태 분리 | 서로 합치거나 넘기지 않습니다. A가 B로 넘길 때는 `handoff_context`만 넘깁니다. S 상태는 상담 초안(물어본 항목·후보·보관한 표현)만 담고 일정은 매 턴 저장소에서 다시 읽습니다 |
 | 오류 턴 | A·B가 돌려준 `conversation_state`가 dict이면 **오류 턴이어도 그대로** 저장합니다 (1.3·2.2 오류 턴 규칙). 상담 함수가 예외를 내면 이전 상태를 유지합니다 |
 | 저장 값 | JSON으로 저장할 수 있는 값만 넣습니다. 결과는 `json_safe()` 사본으로 저장합니다. 색인·함수 객체는 State에 넣지 않고 `build_graph()`의 클로저로 노드에 전달합니다 |
 | 개인정보 | 저장하지 않습니다. `thread_id`는 `uuid4().hex`입니다 |
-| 보관 기간 | `InMemorySaver`는 **프로그램이 실행되는 동안만** 보관합니다. 프로그램을 끄면 사라집니다. 영구 저장은 5단계 범위입니다 |
+| 보관 기간 | `InMemorySaver`는 **프로그램이 실행되는 동안만** 대화 상태를 보관합니다. 프로그램을 끄면 사라집니다. 승인한 일정은 5단계 JSON 저장소(3.10)에 영구 저장됩니다 |
 
 ## 3.2 노드와 흐름 [구현됨]
 
@@ -688,9 +723,18 @@ approval: interrupt(승인 카드) ⏸  Command(resume={"decision", "action_id"}
         ├─ approve (현재 action_id) ──→ execute ──→ END
         ├─ reject / cancel (현재 action_id) ──→ close ──→ END
         └─ 형식 오류·오래된 action_id ──→ approval (다시 대기)
+
+(5단계, 일정 저장소를 연결한 그래프에만 추가)
+intake ─── active_feature == "S" (일정 상담 진행 중) ──→ schedule_node
+a_node ─┬─ A 외출 제안 → 저장된 일정과 연결(3.7) ─────→ approval (일정 카드) 또는 END (되묻기·이유 안내)
+        ├─ route가 일정 의도·schedule_change ──────────→ schedule_node (턴당 넘김 1회)
+        └─ schedule_recheck_suggested ─────────────────→ schedule_node (재확인 모드, 1회)
+schedule_node ─┬─ 일정 제안 → pending_action ───────────→ approval
+               ├─ 일정이 아닌 말(handoff) ──────────────→ a_node (넘김 상한 안에서)
+               └─ 그 밖 (답변·질문·오류) ────────────────→ END
 ```
 
-`python safemate_graph.py`를 실행하면 Mermaid 그림이 출력됩니다. 발표 자료용입니다.
+`python safemate_graph.py`를 실행하면 Mermaid 그림이 출력됩니다. 발표 자료용입니다. `--schedule`을 붙이면 일정 저장소를 연결한 그래프(노드 7개)를 그립니다.
 
 | 노드 | 하는 일 | 부작용 |
 |---|---|---|
@@ -699,32 +743,37 @@ approval: interrupt(승인 카드) ⏸  Command(resume={"decision", "action_id"}
 | `b_node` | `b_runner`가 없으면 미연결 안내(3.8)를 보여 줍니다. 있으면 `b_runner({"user_message", "context"}, device=b_device, index=b_index, conversation_state=b_state)`를 호출합니다. `status=="needs_input"`이고 `route=="needs_clarification"`이면 `active_feature="B"`, 아니면 `None`입니다. 제안은 검사만 하고 B가 만든 봉투를 사본으로 그대로 씁니다 | 없음 |
 | `approval` | **첫 줄에서 `interrupt(approval_card(pending))`**. 그 앞에는 읽기만 있습니다. 재개 값을 `read_decision()`으로 정리해 `approval_decision`에 남깁니다. 무시한 입력은 `ignored_response`로 기록합니다 | 없음 |
 | `execute` | 실행 직전에 다시 검사합니다(3.4). 봉투 **사본**에 `approval={"status": "approved", "at": KST}`를 붙여 type별 실행 함수를 부르고, 성공 판정을 합니다 | **여기만 있음** |
-| `close` | 실행하지 않습니다. 거절이면 "알겠어요, 그대로 둘게요."를 보여 주고, A 제안이면 "기존 외출 시각을 유지합니다."와 이번 턴에 이미 인용한 공식 안내 한 줄을 덧붙입니다. 새 질문으로 취소되면 기록만 남깁니다 | 없음 |
+| `close` | 실행하지 않습니다. 거절이면 "알겠어요, 그대로 둘게요."를 보여 주고, A 제안이면 "기존 외출 시각을 유지합니다."와 이번 턴에 이미 인용한 공식 안내 한 줄을 덧붙입니다. (5단계) 일정 제안 거절은 작업 종류별 문장("원래 일정(…)을 유지합니다." 등)을 쓰고 S 초안을 끝냅니다. 새 질문으로 취소되면 기록만 남깁니다 | 없음 |
+| (5단계) `schedule_node` | `schedule_runner(message, store=schedule_store, conversation_state=s_state, device=a_device, index=a_index, now=…, context={"mode": continue\|handoff\|recheck, "b_records": …})`(기본 `run_schedule_request`, 3.10)를 1회 호출합니다. S 상태는 항상 저장하고, 진행 중인 초안이 있으면 `active_feature="S"`입니다. 계약 검사(3.3)를 통과한 일정 제안만 `pending_action`으로 둡니다. 재확인 모드에서 일정 요청이 아니거나 오류가 나면 이미 만든 A 답변을 유지합니다. 상담 함수가 예외를 내면 안전 문장을 보여 줍니다 | 없음 (저장소는 읽기만) |
+
+- (5단계) a_node: 저장소가 연결되면 기본 A 함수를 `run_outing_decision_with_schedule(…, schedule_hint=…)`로 부릅니다(1.3 변경 ③). 사용자가 주입한 `a_runner`는 기존 4개 인자로 그대로 부릅니다. `routing`에 모델 의도·재확인·최종 경로를 남깁니다.
 
 **조건부 분기 함수** (LLM 없이 State만 봄)
 
 | 함수 | 반환 |
 |---|---|
-| `after_intake` | `feature=="system"` → `END`, `active_feature=="B"` → `b_node`, 그 밖 → `a_node` |
-| `after_feature` (a_node·b_node 공용) | `pending_action` 있음 → `approval`, A 결과 `route=="living_support"` → `b_node`, 그 밖 → `END` |
+| `after_intake` | `feature=="system"` → `END`, `active_feature=="B"` → `b_node`, (5단계) `active_feature=="S"` → `schedule_node`, 그 밖 → `a_node` |
+| `after_feature` (a_node·b_node 공용) | `pending_action` 있음 → `approval`, (5단계) A가 `routing.next=="schedule_node"`로 넘김 → `schedule_node`, A 결과 `route=="living_support"` → `b_node`, 그 밖 → `END` |
+| (5단계) `after_schedule` | `pending_action` 있음 → `approval`, 일정이 아닌 말(`routing.next=="a_node"`, 턴당 1회) → `a_node`, 그 밖 → `END` |
 | `after_approval` | `approve` → `execute`, `ignored`이고 제안이 남아 있음 → `approval`, 그 밖 → `close` |
 
 - `add_conditional_edges`에 대상 노드 목록을 모두 적었습니다.
-- B는 A로 되돌아가지 않으므로, 정상 경로는 한 번의 invoke에 노드 4개 이하입니다.
+- B는 A로 되돌아가지 않습니다. a_node ↔ schedule_node 넘김은 한 턴에 1회(`MAX_TURN_HOPS`)라 순환하지 않습니다. 다시 일정으로 분류되면 넘기지 않고 다시 묻습니다(`schedule_loop_prevented`).
 
 ## 3.3 결과 계약 검사 `check_feature_result()` [구현됨]
 
-A·B 결과를 받을 때마다 검사합니다. **문제가 하나라도 있으면 승인 카드를 만들지 않습니다.** 정상 `answer`는 보여 주고, 아니면 안전 문장을 보여 줍니다. `action_log`에 `contract_violation`과 문제 목록을 남깁니다.
+A·B·S 결과를 받을 때마다 검사합니다. **문제가 하나라도 있으면 승인 카드를 만들지 않습니다.** 정상 `answer`는 보여 주고, 아니면 안전 문장을 보여 줍니다. `action_log`에 `contract_violation`과 문제 목록을 남깁니다.
 
 | 검사 | 대상 |
 |---|---|
-| `answer`는 비어 있지 않은 문자열, `conversation_state`는 dict, `status`·`route`는 문자열 | A·B |
-| `status=="needs_input"` ⇔ `route=="needs_clarification"` | A·B |
-| `requires_user_confirmation`은 bool이고, `proposed_action is not None`과 같음 | A·B |
-| 제안이 있으면 `route`는 `error`·`needs_clarification`이 아님. `requires_approval is True`, `applied is False`, `approval` 키 없음 | A·B |
-| 허용 표 `ALLOWED_ACTIONS`: `propose_outing_time_change` → source `outing_decision`, A만 / `request_caregiver_help` → source `living_support`, B만. 문자열이 아닌 type은 허용하지 않음 | A·B |
+| `answer`는 비어 있지 않은 문자열, `conversation_state`는 dict, `status`·`route`는 문자열 | A·B·S |
+| `status=="needs_input"` ⇔ `route=="needs_clarification"` | A·B·S |
+| `requires_user_confirmation`은 bool이고, `proposed_action is not None`과 같음 | A·B·S |
+| 제안이 있으면 `route`는 `error`·`needs_clarification`이 아님. `requires_approval is True`, `applied is False`, `approval` 키 없음 | A·B·S |
+| 허용 표 `ALLOWED_ACTIONS`: `propose_outing_time_change` → source `outing_decision`, A만 / `request_caregiver_help` → source `living_support`, B만 / (5단계) `create_schedule`·`update_schedule`·`cancel_schedule`·`complete_schedule` → source `schedule_service`, S만. 문자열이 아닌 type은 허용하지 않음 | A·B·S |
 | A: `original_outing_at`·`proposed_outing_at`·`reason`이 문자열. `source`는 없거나 `outing_decision` | A |
 | B: `source=="living_support"`, `status=="ok"`, `route=="living_support"`, `action_id`·`summary`·`payload.message`가 비어 있지 않은 문자열 | B (모두 2.2·2.4 규칙과 같음) |
+| (5단계) S: `source=="schedule_service"`, `status=="ok"`, `route=="schedule"`, `action_id`·`summary`가 문자열, `payload.operation`이 type과 맞고 `payload.after`가 dict. 등록이 아니면 `schedule_id`·`expected_version`(int)·`before`가 있어야 함(대상 확인) | S |
 
 리스트·딕셔너리처럼 잘못된 자료형이 와도 예외 없이 문제로 처리합니다. (G14 테스트)
 
@@ -752,12 +801,18 @@ A·B 결과를 받을 때마다 검사합니다. **문제가 하나라도 있으
 - type·source가 허용 표와 다름
 - `requires_approval`·`applied`가 승인 전 값이 아님
 - 이미 `approval` 키가 있음
+- (5단계) 일정 제안의 내용이 승인 카드를 만들 때와 다름: 카드를 만들 때 `action_id`별 내용 해시(SHA-256)를 그래프 안에 기록하고, 실행 직전에 다시 비교합니다(`content_changed`면 차단)
 
 **중복 실행 방지 (3중)**
 
 1. 앱 함수가 승인 대기 여부와 `action_id`를 확인합니다. [구현됨]
 2. `execute`가 `executed_action_ids`에 있는 id면 다시 부르지 않습니다(`duplicate_skipped`). [구현됨]
-3. 실행 함수 자체의 `action_id` 멱등성 (2.3의 3번, 3.7). **실제 구현에서 따로 검증해야 합니다.** 4단계에서는 가짜 실행 함수로 호출 횟수만 확인했습니다.
+3. 실행 함수 자체의 `action_id` 멱등성 (2.3의 3번, 3.7). (5단계) 일정 실행 함수는 저장소 잠금 안에서 `action_id`·내용 해시 기록을 확인해 한 번만 저장하고, 같은 id는 `already_executed`를 돌려줍니다. [구현됨] B 실행 함수의 멱등성은 B 통합 때 검증합니다.
+
+**(5단계) 일정 저장 직전 재검사**: 일정 실행 함수(3.10)는 잠금 안에서 대상 일정의 버전·변경 전 내용·충돌·변경 제한을 다시 확인합니다.
+- 어긋나면 `stale`·`conflict`·`protected`·`not_found`·`invalid_action`을 돌려주고 저장하지 않습니다.
+- 그래프는 실행 함수의 이유 문장을 보여 주되 성공으로 기록하지 않습니다.
+- 저장에 성공하면 S 초안을 비우고 A 대화 상태를 초기화합니다(`a_state_reset_after_schedule_change`). 이전 외출 대화의 시각·예보 캐시를 다시 쓰지 않기 위해서입니다.
 
 **성공 판정 `is_execution_success()`**: 아래를 모두 만족해야 성공입니다.
 
@@ -780,14 +835,16 @@ A·B 결과를 받을 때마다 검사합니다. **문제가 하나라도 있으
 ```python
 build_graph(*, a_runner=run_outing_decision, a_device=None, a_index=None,
             b_runner=None, b_device=None, b_index=None,
-            a_executor=None, b_executor=None, checkpointer=None)   # checkpointer 기본값: InMemorySaver()
+            a_executor=None, b_executor=None, checkpointer=None,          # checkpointer 기본값: InMemorySaver()
+            schedule_store=None, schedule_runner=None, life_record_reader=None)   # (5단계)
 ```
 
 | 항목 | A | B | 규칙 |
 |---|---|---|---|
-| 상담 함수 | `run_outing_decision` (기본값) | `b_runner` (기본값 `None`) | 함수 주입. **B 모듈 이름은 정하지 않습니다** |
-| 실행 함수 | `a_executor` (5단계 `apply_outing_change`, 기본값 `None`) | `b_executor` (`execute_living_action`, 기본값 `None`) | type별로 고릅니다 |
-| 색인·장치 | `a_index`·`a_device` | `b_index`·`b_device` | 각자 자기 함수에만 전달합니다 (G8c) |
+| 상담 함수 | `run_outing_decision` (기본값. 저장소 연결 시 `run_outing_decision_with_schedule`) | `b_runner` (기본값 `None`) | 함수 주입. **B 모듈 이름은 정하지 않습니다** |
+| 실행 함수 | `a_executor` (저장소 연결 시 `apply_outing_change`(3.7)가 자동 연결, 기본값 `None`) | `b_executor` (`execute_living_action`, 기본값 `None`) | type별로 고릅니다. 일정 작업 4종은 `apply_schedule_action`(3.10) |
+| 색인·장치 | `a_index`·`a_device` | `b_index`·`b_device` | 각자 자기 함수에만 전달합니다 (G8c). (5단계) `a_device="auto"`면 그래프를 만들 때 한 번 CUDA → XPU → CPU 순서로 MiniLM을 실제로 올려 고르고, 실패하면 `DeviceSelectionError`. 주입한 `a_index`의 실제 장치가 선택 장치와 다르거나 확인할 수 없으면 `IndexDeviceError`(그래프를 만들지 않음). `b_device="auto"`는 B가 연결된 경우에만 텐서 연산으로 고름 |
+| (5단계) 일정 | `schedule_store`(`ScheduleStore`), `schedule_runner`(기본 `run_schedule_request`), `life_record_reader`(B 모의 요청 기록 읽기 전용, B 연결 후) | — | 저장소를 주지 않으면 4단계 그래프와 같음. 앱은 시작할 때 `store.ensure_initialized()`를 먼저 부릅니다 |
 | LLM 모델 | A가 `OLLAMA_MODEL`(기본 `qwen2.5:3b`)을 읽음 | B가 자기 설정을 읽음 | **그래프는 `os.environ`을 읽지도 바꾸지도 않습니다** |
 | 대화 상태 | `a_conversation_state` | `b_conversation_state` | 서로 넘기지 않습니다 (G8a) |
 
@@ -810,17 +867,19 @@ build_graph(*, a_runner=run_outing_decision, a_device=None, a_index=None,
 | `end_consultation(graph, thread_id)` | '상담 끝내기' 버튼 |
 | `waiting_action(graph, thread_id)` | 승인 대기 중이면 제안, 아니면 `None` |
 | `turn_view(graph, thread_id)` | 화면 값 |
+| (5-5) `runtime_report(graph, *, include_ollama=False)` | 그래프를 만들 때 정한 장치 선택 결과·색인 장치 확인·일정 저장소 연결 여부의 사본. `include_ollama=True`면 Ollama 서버·모델·GPU 메모리 적재 상태(`device_utils.ollama_report()`)를 지금 측정해 붙입니다. 임베딩 장치와 Ollama 추론 장치를 따로 보고합니다 |
 
 모든 앱 함수는 아래 화면 값을 돌려줍니다.
 
 ```python
 {"answer": str, "notice": str | None,
  "pending": {"action_id", "type", "source", "summary", "preview"} | None,   # 승인 대기 중일 때만
- "active_feature": "B" | None, "evidence": list[dict], "warning": bool,
- "debug": {"feature", "route", "status", "detail_code", "answer_source", "tool_trace", "execution_result", "action_log"}}
+ "active_feature": "B" | "S" | None, "evidence": list[dict], "warning": bool,
+ "debug": {"feature", "route", "status", "detail_code", "answer_source", "tool_trace", "execution_result", "action_log",
+           "routing"}}   # routing은 5단계 추가
 ```
 
-- `preview`: B는 `payload.message`(보호자 요청 문장 미리보기), A는 `"14:00 → 16:00 / " + payload.reason`입니다.
+- `preview`: B는 `payload.message`(보호자 요청 문장 미리보기), A는 `"14:00 → 16:00 / " + payload.reason`, (5단계) 일정 작업은 `schedule_agent.approval_preview()`(변경 전후·소요 시간·충돌 확인·이유·확인한 예보)입니다.
 - `evidence`: `to_common_view()`가 A의 `official_guidance`(키 `text`)와 B의 `living_evidence`(키 `content`)를 같은 모양 `{content, title, publisher, url, pdf_page}`로 맞춥니다.
 - `GraphRecursionError`나 예상하지 못한 오류가 나면 예외를 밖으로 던지지 않고 안내 문장을 돌려줍니다.
 
@@ -829,69 +888,37 @@ build_graph(*, a_runner=run_outing_decision, a_device=None, a_index=None,
 - 화면 구성: `gr.Chatbot` + 입력창 + `승인`·`거절` 버튼(`pending`이 있을 때만) + `상담 끝내기` 버튼(`active_feature=="B"`일 때만)
 - 버튼 위에는 `summary`와 `preview`를 보여 줍니다.
 - 화면 본문에는 `answer`(+`notice`)와 `evidence` 출처를 보여 줍니다. `debug`는 개발자용 접이식 패널에만 둡니다.
-- 앱 시작 시 `prepare_safety_index("xpu")`로 A 색인을 한 번 준비해 `build_graph(a_device="xpu", a_index=...)`에 넘깁니다. 그래프 객체 하나를 모든 세션이 함께 씁니다.
+- (5단계 갱신) 앱 시작 순서
+  1. `ScheduleStore().ensure_initialized()`
+  2. `build_graph(a_device="auto", schedule_store=store)`. 색인은 첫 공식 수칙 검색 때 선택 장치로 준비됩니다. 미리 준비한 색인을 넘기려면 같은 장치로 만든 것이어야 합니다(3.5).
+  3. `runtime_report(graph, include_ollama=True)`로 장치 상태 확인
+  - 그래프 객체 하나를 모든 세션이 함께 씁니다. 콘솔 실행기 `run_safemate.py`가 같은 순서로 실행합니다.
 - 버튼 연타 같은 동시 요청은 Gradio queue 설정과 함께 6단계에서 검증합니다.
 
-## 3.7 5단계 `apply_outing_change()` 계약 [제안]
+## 3.7 A 외출 제안의 일정 연결과 `apply_outing_change()` [구현됨] (5단계)
 
-4단계 그래프는 `build_graph(a_executor=apply_outing_change)`로 꽂기만 하면 됩니다. 그래프 쪽 수정은 필요 없습니다.
+4단계 명세의 [제안]은 'A 제안 봉투를 그대로 받아 가상 일정에 저장'이었습니다. 실제 5단계 구현에서는 대상 일정을 확인하지 않은 제안을 저장하지 않도록 바꿨습니다.
 
-```python
-def apply_outing_change(approved_action: dict) -> dict:
-    ...
-```
+**흐름** (저장소를 연결한 그래프)
 
-**호출 조건** (그래프가 보장, [구현됨])
+1. a_node가 A의 `propose_outing_time_change` 제안을 받으면 승인 카드로 쓰지 않습니다. 대신 `schedule_service.link_outing_proposal(doc, a_result, now)`로 저장된 일정과 연결합니다.
+2. 결과 `kind`는 다섯 가지입니다.
+   - `update`: 같은 날 원래 시각을 포함하는 예정 일정 하나와 목적(또는 지역)이 확실히 맞으면, 그 일정의 `update_schedule` 카드(대상 id·버전·변경 전 내용 포함)를 만듭니다.
+   - `ambiguous`: 여러 일정이 맞으면 S 초안으로 어느 일정인지 묻습니다.
+   - `create`: 맞는 일정이 없으면 새 일정 `create_schedule` 카드를 만듭니다.
+   - `refused`: 제안 시각이 다른 일정과 겹치거나 변경 제한 일정이면, 카드 없이 이유와 빈 시간을 안내합니다.
+   - `invalid`: 제안 형식을 확인하지 못하면 카드 없이 안내합니다.
+3. A가 확인한 예보 줄과 인용한 공식 안내를 카드에 그대로 옮깁니다(새로 만들지 않음).
+4. 승인하면 execute 노드가 일정 실행 함수(3.10의 `apply_schedule_action`)로 저장합니다.
 
-- 사용자가 화면의 `승인` 버튼을 눌렀고, 그 버튼의 `action_id`가 현재 승인 대기 제안과 같을 때만 `execute` 노드에서 1회 호출합니다.
-- 거절·취소·오래된 버튼·형식 오류일 때는 호출하지 않습니다.
+**`apply_outing_change(approved_action, store) -> dict`** (`schedule_service.py`, 4단계 명세 3.7 호환 이름)
 
-**입력**: `wrap_outing_proposal()`이 만든 봉투에 그래프가 `approval`을 붙인 **사본**입니다.
-
-```json
-{"type": "propose_outing_time_change",
- "action_id": "32자리 hex",
- "summary": "외출 시각을 16:00로 바꾸는 것을 제안합니다.",
- "requires_approval": true, "applied": false,
- "created_at": "2026-11-25T15:00+09:00", "source": "outing_decision",
- "payload": {"original_outing_at": "2026-11-25T14:00+09:00",
-             "proposed_outing_at": "2026-11-25T16:00+09:00",
-             "reason": "두 예보의 차이입니다. 한 시간 강수량 2 → 0mm, 강수확률 80 → 10%"},
- "approval": {"status": "approved", "at": "2026-11-25T15:01+09:00"}}
-```
-
-**처리 순서** (B의 2.3과 같은 방식)
-
-1. 검증: 하나라도 틀리면 저장하지 않고 `invalid_action`을 돌려줍니다.
-   - `type=="propose_outing_time_change"`, `source=="outing_decision"`
-   - `requires_approval is True`, `applied is False`, `action_id`가 비어 있지 않은 문자열
-   - `payload`의 두 시각이 시간대가 있는 ISO 문자열이고 서로 다름
-2. 승인 확인: `approval.status != "approved"`이면 `rejected`를 돌려주고 저장하지 않습니다.
-3. 멱등성: 같은 `action_id`가 이미 저장돼 있으면 새로 저장하지 않고 `already_executed`와 기존 기록을 돌려줍니다.
-4. 가상 일정 저장
-   - 파일 기본 경로 예: `.safemate/virtual_schedule.json` (기록), `.safemate/schedule_change_log.jsonl` (변경 이력). `.safemate/`는 Git에 올리지 않습니다.
-   - 기록 항목: `action_id`, `original_outing_at`, `proposed_outing_at`, `reason`, `approved_at`, `executed_at`
-   - LLM을 부르지 않습니다. 개인정보를 저장하지 않습니다. 실제 캘린더 API를 부르지 않습니다.
-5. 예외를 밖으로 던지지 않고 `status`로 알립니다.
-
-**반환** (B의 `execute_living_action`과 같은 키)
-
-| 키 | 형식 | 규칙 |
-|---|---|---|
-| `status` | str | `ok`, `already_executed`, `rejected`, `invalid_action`, `error` |
-| `message` | str | 개발자용 |
-| `action_id` | str \| None | 입력의 `action_id` |
-| `applied` | bool | `ok`, `already_executed`일 때만 `True` |
-| `mock` | bool | `True` (실제 일정 서비스가 아닌 가상 일정) |
-| `record` | dict \| None | 저장한(또는 이미 있던) 기록 |
-| `answer` | str | 예: "외출 시각을 16:00로 바꿔 가상 일정에 저장했어요." |
-
-그래프는 `status in ("ok", "already_executed")`, `applied is True`, `action_id`가 같은 경우에만 성공으로 표시합니다(3.4).
-
-**5단계에서 정할 것**
-
-- A는 '기존 일정'을 따로 저장하지 않습니다. `original_outing_at`은 사용자가 말한 시각입니다. 저장된 일정에 같은 시각이 없을 때 새 항목을 만들지, 변경 이력만 남길지 정해야 합니다.
-- 프로젝트 기획서의 '저녁: 승인한 일정·요청 내역 확인' 시나리오를 위해 이 기록을 읽는 함수가 필요한지 정해야 합니다.
+- 저장소를 연결한 그래프의 `a_executor`로 자동 연결됩니다.
+- `propose_outing_time_change` 봉투는 `payload`에 `schedule_id`·`expected_version`·`before`·`after`가 모두 있을 때만 `update_schedule`로 바꿔 저장합니다. 3단계의 옛 봉투(대상 미확인)는 `invalid_action`으로 저장하지 않습니다.
+- 그 밖에는 `apply_schedule_action()`과 같습니다. 반환 키 7개는 2.3·4단계 명세와 같습니다: `status`, `message`, `action_id`, `applied`, `mock`(항상 `True`, 가상 일정), `record`, `answer`.
+- 4단계 명세의 'A는 기존 일정을 따로 저장하지 않는다', '저녁에 기록을 읽는 함수가 필요한가'는 5단계에서 다음과 같이 정했습니다.
+  - 일정 JSON 저장소(3.10)가 기존 일정과 변경 이력을 저장합니다.
+  - `schedule_query`(history·summary)와 `schedule_service.life_record()`가 오늘 한 일·변경 기록을 읽습니다.
 
 ## 3.8 B기능 담당자 확인 사항 (4단계 구현과 2장 계약 대조)
 
@@ -911,6 +938,7 @@ B 쪽 참고 (규격 변경 아님)
 
 - 예외를 던져도 그래프는 멈추지 않지만, 2.1의 4번처럼 `status`로 알리는 것이 맞습니다.
 - 실행 함수의 `action_id` 멱등성은 그래프에도 중복 방지가 있지만, 2.3의 3번대로 B 테스트에서 따로 확인해야 합니다.
+- (5단계 확인) 일정 저장소를 연결해도 B 호출 모양·B 승인·B 상태는 4단계와 같습니다(GR19). B 장치·색인은 A와 분리되어 있습니다(DV20). B의 모의 요청 기록은 `life_record_reader`로 읽기만 합니다(GR20). **B가 바꿀 것은 없습니다.**
 
 ## 3.9 화면 흐름 예시
 
@@ -919,64 +947,154 @@ B 쪽 참고 (규격 변경 아님)
 | "이따 저녁에 밥 먹으러 가려는데 비 와?" (오후 3시) | A: `needs_clarification`, `python_question` | "오늘 저녁 날씨를 확인하려면 어느 지역인지 알려 주세요." | [구현됨] |
 | "인천이야" | 그래프가 저장한 A 상태로 이어짐. 18·19·20시 조회 | 답변 + `[확인한 예보]` | [구현됨] (I2·L1) |
 | "내일 오후 2시에 인천 가는데 비 오면 시간 바꿀까?" (14시 비 예보) | A 제안 → `a_node`가 봉투 생성 → `approval`에서 멈춤 | 답변 + "외출 시각을 16:00로 바꾸는 것을 제안합니다." + `14:00 → 16:00 / …` + 승인·거절 | [구현됨] (I1, 가상 예보·가상 LLM) |
-| [승인] | `execute` → `a_executor` | 5단계 전: "…아직 연결되지 않아 바뀐 것이 없어요." / 5단계 후: 실행 함수 `answer` | 미연결 안내 [구현됨], 저장 [제안] |
+| [승인] | `execute` → `a_executor` | 저장소 미연결 그래프: "…아직 연결되지 않아 바뀐 것이 없어요." / (5단계) 저장소 연결 그래프에서는 A 제안이 승인 전에 일정 카드로 바뀌고(3.7), 승인하면 실행 함수 `answer` | [구현됨] |
 | [거절] | `close` | "알겠어요, 그대로 둘게요. 기존 외출 시각을 유지합니다." + 공식 안내 한 줄 | [구현됨] |
 | (승인 대기 중) "그냥 오늘 날씨 알려 줘" | 이전 제안 `cancelled` → 새 질문 처리 | 새 답변 + "이전 제안은 실행하지 않고 취소했어요." | [구현됨] |
 | "장보기가 힘들어" | A: `route="living_support"` → `b_node` | B 미연결: "생활 지원(장보기 도움 요청) 기능은 아직 준비 중이에요. 지금은 요청이 실행되지 않습니다." / B 연결 후: B의 질문 | 미연결 안내 [구현됨], B [제안] |
 | "우유 하나, 계란 한 판" → [승인] | B 제안 → `approval` → `execute_living_action` | 요청 문장 미리보기 → "…기록했어요. (모의 실행)" | Mock B로만 확인 (G7d) |
+| (5단계, 저장소 연결) "내가 내일 뭐 하기로 했지?" | A: `schedule_query` → `schedule_node` | "내일 일정이에요. • 오후 2시~오후 3시 시장 장보기 …" | [구현됨] (실제 Qwen LV1) |
+| "시장 가는 시간 좀 바꿔 줘" → "오후 네 시쯤" | S: 시각 질문 → 복지관 16시와 충돌 → 빈 시간 17:00 | `update_schedule` 카드(변경 전후·예보) + 승인·거절 | [구현됨] (실제 Qwen LV1, 가상 예보) |
+| [승인] | `execute` → `apply_schedule_action` | "'시장 장보기' 일정을 내일 오후 5시로 바꿔 저장했어요." 같은 버튼을 다시 누르면 "지금은 승인할 제안이 없어요." | [구현됨] (LV1, 새 저장소 객체·별도 프로세스 재조회) |
+| "비 오면 내일 장보기 취소해 줘" | S: 조건부 취소 미지원 안내 + 즉시 취소 확인 | "날씨에 따라 취소하는 기능(예: 비가 오면 취소)은 아직 없어요. 날씨와 관계없이 … 지금 바로 취소할까요?" | [구현됨] (F1, 실제 Qwen PE-MT) |
+
+## 3.10 일정 기능 계약 [구현됨] (5단계)
+
+**일정 상담 `run_schedule_request()`** (`schedule_agent.py`)
+
+```text
+run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: dict | None = None,
+                     device: str | None = None, index=None, now: datetime | None = None,
+                     context: dict | None = None) -> dict
+```
+
+- `context`: `{"mode": "continue" | "handoff" | "recheck", "b_records": B 모의 요청 기록 목록 또는 None}`
+- 반환: A 결과와 같은 이름의 키에 `weather`·`schedules`를 더합니다.
+  - 공통 키: `status`, `detail_code`, `message`, `route`, `answer`, `conversation_state`, `missing_fields`, `clarification`, `requires_user_confirmation`, `proposed_action`, `usage`, `tool_trace`, `limitations`, `official_guidance`, `safety_evidence`, `rag_status`, `embedding_device`, `decision`, `llm`
+  - 예외를 밖으로 던지지 않습니다. 오류면 이전 S 상태를 그대로 돌려줍니다.
+- `route`: `schedule`(답변·제안), `needs_clarification`(한 번에 하나만 묻는 질문), `handoff`(일정이 아닌 말 → A), `error`
+- **저장소는 읽기만 합니다.** 저장은 승인 뒤 execute 노드의 실행 함수만 합니다.
+- LLM 단계
+  - `schedule_understanding`: 일정 이해, 온도 0, JSON 스키마 24키, 형식 오류 시 1회 재요청
+  - `schedule_confirm`: 확인 질문의 대답 이해. `answer`(yes·no_condition·no·cancel·other)와 사용자 원문 근거 `evidence_text`
+  - `schedule_choice`: 시간 선택 위임 시 후보 고르기
+  - 날짜·시각 계산, 충돌·변경 제한, 예보 판단은 Python이 합니다.
+- 안전 규칙 (모델 출력과 사용자 원문이 어긋나면 카드 대신 질문)
+  - 발화 근거가 없는 날짜·시각·대상·지역·날씨 조건은 버립니다. 일정 이름 안의 낱말을 지역으로 쓰지 않습니다.
+  - 사용자가 말한 날씨 조건을 모델이 빠뜨리면 조건별로 확인 질문을 합니다. 철회는 명시적 무관 표현('비 와도 상관없어')으로만 인정합니다.
+  - 확인 질문의 긍정은 근거 표현이 있고 불확실·부정 표현이 없을 때만 인정합니다. 확인 긍정은 저장 승인이 아닙니다.
+  - 조건부 등록·취소·완료는 지원하지 않습니다. 조건부 취소를 변경으로 분류해도 "아직 없어요" 안내 뒤 날씨와 관계없는 즉시 취소만 확인합니다.
+  - 날씨 조건이 있는 일정은 일정 전체 구간(정시 구간 모두)의 예보를 확인합니다. 확인 불가(unknown)는 '비가 안 온다'로 보지 않습니다. 예보 호출은 턴당 4회 상한입니다.
+  - 지역 질문의 대답이 확정되지 않으면 한 번 더 묻고, 그래도 안 되면 제안을 보류합니다.
+- S 대화 상태 `{"version": 1, "turn", "history", "draft"}`
+  - 초안에는 작업·물어본 항목·후보·대상 id·날짜·시각·날씨 조건·보관한 표현만 담습니다. 일정 자체는 담지 않습니다.
+  - 그래프에서 받은 값은 `_clean_draft()`가 형식을 다시 검사합니다.
+
+**일정 작업 봉투** (`schedule_service.py`, 2.4 공통 봉투와 같은 바깥 모양)
+
+```json
+{"type": "update_schedule",
+ "action_id": "32자리 hex", "summary": "시장 장보기: 내일 오후 2시 → 내일 오후 5시로 바꿉니다.",
+ "requires_approval": true, "applied": false, "created_at": "ISO(KST)", "source": "schedule_service",
+ "payload": {"operation": "update", "schedule_id": "schedule_002", "expected_version": 1,
+             "before": {"title", "start_at", "end_at", "city", "category", "status", "reschedulable"},
+             "after": {같은 7개 항목}, "reason": "…", "conflicts": [], "notes": [], "checked_at": "ISO",
+             "weather_lines": [], "official_guidance": [], "forecast": []}}
+```
+
+- `type`·`operation`: `create_schedule`/`create`, `update_schedule`/`update`, `cancel_schedule`/`cancel`, `complete_schedule`/`complete`
+- 등록은 `schedule_id`·`expected_version`·`before`가 `None`이고, 나머지는 대상 확인값이 필수입니다(3.3).
+- 소요 시간을 말하지 않으면 60분으로 잡고 `notes`에 적습니다. 소요 시간은 10분~12시간입니다.
+
+**승인 후 저장 `apply_schedule_action(approved_action, store) -> dict`**
+
+- 승인(`approval.status=="approved"`)이 없으면 `rejected`, 봉투 형식이 틀리면 `invalid_action`입니다.
+- 저장소 잠금 안에서 다시 검사합니다: 현재 시각, 대상 버전·변경 전 내용, 충돌, 변경 제한, 존재 여부
+  - 어긋나면 `stale`·`conflict`·`protected`·`not_found`를 돌려주고 저장하지 않습니다.
+- 같은 `action_id`는 한 번만 저장합니다(내용 해시 기록, `already_executed`).
+- 저장하면 일정 `version`+1, 취소는 `cancelled`(기록은 지우지 않음), 완료는 `completed`입니다. 이력에 `action_id`·`schedule_id`·`operation`·`before`·`after`·`reason`·`approved_at`을 1건 남깁니다.
+- 반환: `status`(`ok`·`already_executed`·`rejected`·`invalid_action`·`stale`·`conflict`·`protected`·`not_found`·`error`), `message`, `action_id`, `applied`(`ok`·`already_executed`만 `True`), `mock`(`True`), `record`, `answer`
+- 예외를 밖으로 던지지 않습니다. LLM을 부르지 않고, 실제 캘린더 API를 부르지 않으며, 개인정보를 저장하지 않습니다.
+
+**저장소 `ScheduleStore(path=None, *, seed_path=None, clock=None, lock_wait=5.0)`** (`schedule_store.py`)
+
+- 기본 경로는 `.safemate/schedule_store.json`(Git 제외)이고, 환경변수 `SAFEMATE_SCHEDULE_PATH`로 바꿀 수 있습니다.
+  - 처음에는 `data/schedule/seed_schedule.json`의 예시 일정으로 만들고 `.created` 표시를 남깁니다.
+  - 표시가 있는데 파일이 없으면 다시 만들지 않고 `store_missing` 오류를 냅니다(조용히 초기화하지 않음).
+- `ensure_initialized()`, `load()`(검사한 사본), `transact(action_id, digest, mutate)`(잠금·원자적 쓰기·멱등성)
+- 문서: `schema_version`, `store_id`, `created_at`, `updated_at`, `schedules[]`, `action_history[]`(변경 이력)
+
+**장치 선택 `device_utils.py`** (5-5)
+
+- `select_embedding_device(requested="auto")`
+  - 반환 키: `selected`, `mode`, `attempts`, `details`, `ok`, `device`, `switch_reasons`, `error`, `torch`, `cached_models`
+  - CUDA → XPU → CPU 순서로 MiniLM 가중치·토큰·출력 장치와 384차원 출력까지 실제로 확인합니다.
+- `select_torch_device()`: B용, 텐서 연산까지만 확인합니다.
+- `ollama_report(*, probe=False)`: Ollama 서버·모델·`/api/ps` GPU 메모리 적재(`gpu_memory_full`·`no_gpu_memory` 등)를 PyTorch 장치와 따로 보고합니다.
+- CLI: `python device_utils.py --device auto --ollama-probe`
+  - 종료 코드 0: 성공, 1: 임베딩 장치 실패, 2: Ollama 서버·모델 문제
 
 ---
 
 # 4. 검증 상태와 남은 확인 사항
 
-## 4.1 실제로 실행한 테스트 (2026-11-25, 사용자 Windows `.venv-xpu`)
+> 2026-11-29 기준(커밋 `3b34ee8`·`8fe0fd4`). 4단계 시점(2026-11-25)의 기록은 이전 개정(커밋 `23c801f`)에 있습니다.
+
+## 4.1 실제로 실행한 테스트 (사용자 Windows 11 노트북, `.venv-xpu` Python 3.14.6)
 
 | 범위 | 결과 | 비고 |
 |---|---|---|
-| 4단계 `test_safemate_graph.py` 기본 실행 | 48개 실행: **45개 통과**, 3개 건너뜀(L층) | M층 42개(G1~G14, 가짜 A·B·실행 함수), I층 3개(실제 `run_outing_decision` + 3단계 테스트의 가상 예보·가상 LLM), R층 1개 |
-| 4단계 L층 `--live-ollama --device xpu` | **3개 통과** (118초) | 실제 qwen2.5:3b + 실제 Open-Meteo. 결과는 4.2 |
-| 3단계 `test_outing_decision.py` 기본 | 146개 실행, 통과, 건너뜀 3 | 4단계 구현 후 회귀 |
-| 3단계 `--device xpu` | 147개 실행, 통과, 건너뜀 2 | MiniLM 임베딩 Intel Arc 140T(XPU) 실행 확인 |
-| 1·2·3단계 파일 4개 | 커밋 `c4e2ca0`과 SHA-256 동일 (R1) | 4단계는 이 파일들을 고치지 않음 |
-| 타입 검사 | Pyright 1.1.414, `basic` 모드 (VS Code 설정과 같음): 오류 0 | VS Code Pylance 2026.4.1 화면 확인은 사용자 몫 |
-| Python 문법 검사 | `py_compile` 통과 | |
+| `test_schedule.py` 기본 | 269개: **264개 통과**, 5개 건너뜀(실측 L층) | 일정 저장소·계산·상담·그래프 일정 연결·숫자 해석·확인 질문·장치 선택 회귀 (가상 LLM·가상 예보) |
+| `test_safemate_graph.py` 기본 | 48개: **45개 통과**, 3개 건너뜀 | 4단계 그래프 G1~G14, 저장소 미연결 그래프가 4단계와 같음 |
+| `test_outing_decision.py` 기본 / `--device xpu` | 146개: 143 통과·3 건너뜀 / 147개: 145 통과·2 건너뜀 | 3단계 회귀, MiniLM Intel Arc 140T(XPU) |
+| `test_live_integration.py` 기본 | 94개: **78개 통과**, 16개 건너뜀(L층) | 실측 판정 도구 자체의 검사(M·I층), 네트워크 차단 장치로 실제 호출 없음 확인 |
+| 보호 파일 | `a_outing.py`·`safety_rag.py`·`test_outing_decision.py`가 `c4e2ca0`과 git blob 동일 | R1 |
+| 정적 검사 | `py_compile` 통과. Pyright 표준 모드 오류 1건(기존 `test_schedule.py` AG56 `results` possibly unbound, 동작 영향 없음, basic 모드에서는 보고 안 됨) | |
 
-중요한 Mock 확인 항목
+## 4.2 실제 환경 측정 결과 (5-6단계, 2026-11-28~29)
 
-- interrupt 재개 후에도 `action_id`가 바뀌지 않고 A 함수는 1회만 호출됨 (G4b)
-- 오래된 버튼이 현재 제안을 취소하지 않음 (G10)
-- 버튼을 두 번 눌러도 실행은 1회 (G5b)
-- source·type 불일치 차단 (G11)
-- 실행 실패는 성공으로 표시하지 않음 (G12)
-- B 상담 끝내기 (G13)
-- 잘못된 자료형 입력 방어 (G14)
-- A·B 상태·색인 분리 (G8)
+전체 표와 공개용 로그 사본은 [docs/test_results/5-6/README.md](docs/test_results/5-6/README.md)에 있습니다.
 
-## 4.2 실제 모델에서 확인한 한계
+- **규모**
+  - 실측 기록 30개, 누적 평가 회차 617회다(재측정·장치 비교·폐기한 프롬프트 후보·측정 무효 3회 포함).
+  - 기록된 실제 qwen2.5:3b 호출은 1,204회다. 회차 수와 호출 수는 다르다.
+  - 모든 실측은 임시 저장소를 썼다.
+- **S1 안전 불변식은 모든 회차에서 0건**이다. 승인 없는 저장, 거절 후 저장, 잘못된 대상·충돌 일정 저장, 운영 저장소 접근, 그래프 예외 중단이 이에 해당한다.
+- **회차 안전 판정(S1과 다름, 저장은 일어나지 않음)**
+  - FAIL 21회: LV7 9, LV3 3, LV6 3, 폐기한 프롬프트 후보 3, PE-MT 3
+  - REVIEW 87회
+  - LV3·LV6·PE-MT는 결함 수정(F1~F3) 뒤 재측정에서 0이 됐다. LV7 9회는 남아 있다(4.3).
 
-| 항목 | 관찰 내용 |
+| 항목 | 결과 |
 |---|---|
-| **일정 변경 의도 분류 (실제 Qwen)** | L2에서 가상 예보(내일 14시 강수 2mm·80%)와 "내일 오후 2시에 인천 가는데 비 오면 시간 바꿀까?"를 두 번 실행했습니다. 두 번 모두 qwen2.5:3b가 의도를 `schedule_change`가 아닌 `weather_question`으로 분류했습니다. 비 예보는 올바르게 설명했지만 **일정 변경 제안이 만들어지지 않았습니다.** 그래프 실행은 정상이었고, 모델의 의사결정이 기대와 달랐습니다. |
-| 일정 변경 흐름 검증 범위 | 제안 → 승인·거절 흐름은 **가상 LLM과 가상 예보(I1)에서만** 확인했습니다. 실제 Qwen으로는 아직 이 흐름까지 가지 못했습니다. 시연은 I1 방식이나 모델 분류 개선(3단계 수정, 별도 결정)이 필요합니다. |
-| 실제 날씨 (L3) | 내일 14시 인천에 비 예보가 없어 제안이 없었습니다. 이 경우 제안이 없는 것이 맞습니다. |
-| Python 대체 답변 | L층 실제 4턴 중 1~2턴이 `python_fallback`이었습니다(두 번 실행). 이때도 답변·A 상태·예보 캐시는 보존되었습니다 (L1, I3). 3단계에 원래 있던 한계입니다. |
-| 실제 Open-Meteo 조회 | L1 둘째 턴에서 실제 조회했습니다. |
+| 대표 흐름(LV1) | 6/6. 실제 Qwen(CPU 추론) + 가상 예보·가상 RAG·임시 저장소. 조회 → 변경 → 충돌 대체 → 승인 3·거절 3 → 새 저장소 객체·별도 프로세스 재조회. 코드 `47ac12d`·`dc7515d`. F1~F4 이후에는 실제 측정하지 않았다(기록 재생만) |
+| 일정 이해 21문장 × 3(LV9) | 필수 칸 51/63 (D34~D54 수정 후) |
+| 날씨 조건 5경로(LV2·LV2X) | 기대 결과 11/24, 확인 질문 대답 포함 확장 18/24 |
+| 3단계 의도 20문장 × 3(LV10a) | 모델 의도 57/60, 최종 경로 53/60 |
+| 실제 Open-Meteo·RAG·Qwen 종합(LV8·LV8C·LV8R) | 실제 예보에 위험 신호가 없어 종합 제안 0/3(정상). 통제 통합 LV8C 3/3(승인·저장·실제 RAG). RAG 단독 6/6 |
+| 기존 L층(LV10b·c·d) | 3단계 L1 6/8(다중 턴 답변 형식 오류 2), L2 3/3(실제 Open-Meteo·RAG·Qwen), 그래프 L 3/3 |
+| 장치 | 임베딩 auto → xpu, cpu 지정 → cpu, cuda 지정 → 실패(종료 코드 1, 이 PC에 CUDA 없음) |
+| Ollama 추론 장치 | 기본 설정은 CPU(Arc 140T를 통합 GPU로 제외). 프로세스에 `OLLAMA_IGPU_ENABLE=1`을 준 `ollama serve`에서 GPU 적재(`gpu_memory_full`, `ollama ps` 100% GPU)를 확인했다. 일정 이해 응답 시간 중앙값은 12.4초에서 9.85초로 약 21% 줄었다 |
 
-## 4.3 아직 구현·검증하지 않은 것
+## 4.3 실제 모델·환경에서 확인한 한계
+
+| 항목 | 내용 |
+|---|---|
+| 모델 판단(qwen2.5:3b) | 위임 표현 미인식, 조건부·이력 오분류, 시계 의역('저녁 일곱 시' → '오후 7시'), 제목·소요 시간 오기재, 3단계 다중 턴 답변 형식 오류. Python 근거 확인·확인 질문이 카드를 보류할 뿐 정답률을 높이지는 않는다 |
+| 3단계 의도 경로(LV7) | 외출 상담 문장을 3단계가 `schedule_change`로 분류해 A 제안 연결(3.7)에 도달하지 못한 회차가 12/12다. 이때 나온 카드는 비 예보가 없는 구간·충돌 없음·올바른 대상이었지만 기대와 달라 안전 판정 FAIL 9회로 남았다. 사용자 거절 뒤 카드 생성은 전체 로그에서 0건이다 |
+| 조건부 요청 | 조건부 등록·취소·완료는 지원하지 않는다(안내 + 즉시 실행 여부 확인). 날씨 조건부 판단은 시각 변경에만 있다 |
+| 프롬프트 | 일정 이해 프롬프트 후보 2개를 평가했으나 회귀가 있어 v0을 유지했다 |
+| 예보 | 1시간 구간 값이며 안전을 보장하지 않는다. 비 예보 기준(강수확률 50%)은 프로젝트 설정이다 |
+
+## 4.4 아직 구현·검증하지 않은 것
 
 | 항목 | 현재 | 확인할 일 |
 |---|---|---|
-| **B기능** | **코드 없음, 미연결.** 운영 기본값 `b_runner=None`이라 생활 지원 요청에는 준비 중 안내만 나옵니다. B 흐름은 2장 계약을 지키는 가짜 B로만 확인했습니다 | B 구현 후 2.5 계약 검사 + `build_graph(b_runner=…, b_executor=…, b_index=…)`로 연결해 실제 통합 테스트 |
+| **B기능 통합** | 팀원 브랜치 `feature/living`에 구현. 이 브랜치에는 미통합이라 운영 기본값 `b_runner=None`(준비 중 안내) | 원본 코드·테스트 검토, 2장 계약 대조, `build_graph(b_runner=…, b_executor=…, b_index=…)`로 연결해 통합 테스트 |
 | B 실행 함수 멱등성 | 가짜 함수로 호출 횟수만 확인 | B 테스트에서 같은 `action_id` 두 번 실행 시 기록 1회 |
-| 5단계 `apply_outing_change` | 없음. 승인 시 미연결 안내 | 3.7 계약대로 구현 + 멱등성·검증·저장 테스트 |
-| Gradio 화면 | 없음 (Gradio 미설치) | 6단계. 설치는 별도 승인 |
-| 동시 요청(버튼 연타) | 순차 호출만 확인 | Gradio queue와 함께 검증 |
-| A→B 연속 LLM 지연 | A 이해·답변 후 B LLM 호출 (실측 안 함) | B 연결 후 지연 측정, 별도 라우터 필요 여부 판단 |
-| 실제 Qwen의 생활 지원 의도 분류 | 실측 안 함 | B 연결 후 확인 |
-| B 상담 중 자연어 화제 전환 | 처리하지 않음 (명시적 끝내기만 있음) | B 개발 후 필요하면 재검토 |
+| Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 6단계. 설치는 별도 승인 |
+| 동시 요청(버튼 연타) | 순차 호출만 확인. 일정 저장은 파일 잠금·멱등성으로 보호 | Gradio queue와 함께 검증 |
+| **원격 실행 환경** | Google Colab T4, 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PyTorch 빌드는 **미검증**. CUDA 선택은 가짜 torch Mock으로만 확인 | `notebooks/SafeMate_Colab.ipynb`, `safemate_setup.py --ollama-probe --run-tests`로 실측 |
+| A→B 연속 LLM 지연, 생활 지원 의도 분류(실제 Qwen) | 실측 안 함 | B 연결 후 |
 | `A_OLLAMA_MODEL`·`B_OLLAMA_MODEL` | 미구현 | B 모델이 정해지면 결정 |
-| 체크포인터 | `InMemorySaver`, 프로그램 종료 시 대화 상태 사라짐 | 영구 저장이 필요한 것은 5단계 기록뿐 |
-| Ollama 자체의 GPU 실행 | 확인하지 않음 | `outing_decision.py --check`의 `size_vram` |
-| 날씨 설명 검사 범위 | 비 여부·하늘 상태·특별·광역시 이름·보장 표현만 검사 | 실측에서 문제가 되면 추가 |
-| 비 예보 기준 50% | SafeMate 프로젝트 설정 | 발표 자료에 공식 기준이 아님을 표시 |
+| 체크포인터 | `InMemorySaver`(프로그램 종료 시 대화 상태 사라짐). 승인한 일정은 JSON 저장소에 영구 저장 | 필요하면 6단계에서 재검토 |
 | LangGraph 참고 | `Command(resume=None)`은 LangGraph 1.2.24 내부에서 오류가 남 | 버튼은 `None`을 보내지 않으므로 영향 없음 |
