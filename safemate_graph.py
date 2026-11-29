@@ -74,6 +74,7 @@ TOO_LONG_MESSAGE = f"말씀이 너무 길어요. {MAX_MESSAGE_LENGTH}자 이내�
 SAFE_ANSWER = "지금은 답변을 만들 수 없어요. 잠시 후 다시 말씀해 주세요."
 B_UNAVAILABLE = "생활 지원(장보기 도움 요청) 기능은 아직 준비 중이에요. 지금은 요청이 실행되지 않습니다."
 CONSULTATION_ENDED = "생활 지원 상담을 마쳤어요. 새로 궁금한 것을 말씀해 주세요."
+B_REJECTED = "보호자께 요청하지 않았어요. 필요하시면 다시 말씀해 주세요."   # (6단계) B 도움 요청 거절
 NO_CONSULTATION = "지금은 진행 중인 생활 지원 상담이 없어요. 궁금한 것을 말씀해 주세요."
 REJECTED = "알겠어요, 그대로 둘게요."
 KEEP_OUTING = "기존 외출 시각을 유지합니다."
@@ -701,7 +702,8 @@ def build_graph(*, a_runner: Callable = run_outing_decision, a_device: str | Non
         else:
             proposal = result.get("proposed_action")
             if isinstance(proposal, dict):
-                updates["pending_action"] = copy.deepcopy(proposal)
+                # (6단계) 일정 제안처럼 승인 카드에 보인 내용의 해시를 남겨, 실행 직전에 내용이 바뀌었으면 막는다.
+                updates["pending_action"] = remember(copy.deepcopy(proposal))
         return updates
 
     # %% 3-1) (5단계) schedule_node: S기능(일정 상담)
@@ -828,8 +830,8 @@ def build_graph(*, a_runner: Callable = run_outing_decision, a_device: str | Non
         # 3. 실행 함수가 없으면 아무것도 바뀌지 않았다고 안내한다.
         feature = ALLOWED_ACTIONS[pending["type"]]["feature"]
         executor = executors[feature]
-        # 3-1. (5단계) 일정 작업은 승인 카드를 만들 때의 내용과 지금 실행하려는 내용이 같아야 한다.
-        if feature == "S" and executor is not None and proposed_digests.get(action_id) != ss.content_hash(pending):
+        # 3-1. (5단계) 일정 작업은 승인 카드를 만들 때의 내용과 지금 실행하려는 내용이 같아야 한다. (6단계) B 도움 요청도 같다.
+        if feature in ("S", "B") and executor is not None and proposed_digests.get(action_id) != ss.content_hash(pending):
             return {"pending_action": None, "answer": EXECUTION_BLOCKED,
                     "execution_result": {"status": "blocked", "reason": "content_changed", "applied": False},
                     "action_log": [log_entry("execution_blocked", pending, reason="content_changed")]}
@@ -906,6 +908,13 @@ def build_graph(*, a_runner: Callable = run_outing_decision, a_device: str | Non
                 answer += f"\n[공식 안전 안내] {guidance[0]['text']} ({guidance[0].get('publisher') or '출처 확인'})"
             updates.update(active_feature=None,
                            schedule_conversation_state=sa.clear_draft(state.get("schedule_conversation_state")))
+        elif pending.get("type") == "request_caregiver_help":
+            # (6단계) B 도움 요청 거절: 기록하지 않았다고 알리고, 이번 상담에서 이미 검색한 공식 자료 제목만 다시 보여 준다.
+            answer += " " + B_REJECTED
+            evidence = [e for e in ((state.get("last_result") or {}).get("living_evidence") or [])
+                        if isinstance(e, dict) and e.get("title")]
+            if evidence:
+                answer += f"\n[공식 생활지원 자료] {evidence[0]['title']} ({evidence[0].get('publisher') or '출처 확인'})"
         updates["answer"] = answer
         return updates
 
