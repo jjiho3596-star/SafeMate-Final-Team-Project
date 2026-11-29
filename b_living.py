@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -144,14 +145,49 @@ def _local_ollama_config() -> tuple[str, str]:
     return base_url, model
 
 
+# %% (6단계) Ollama 생성 옵션
+# 핵심 요약: A(outing_decision)와 같은 환경변수 규칙으로 시간 제한·문맥 길이·생성 길이를 정한다.
+# 문맥 길이(num_ctx)가 A와 다르면 A↔B를 오갈 때마다 Ollama가 모델을 다시 올리고, 30초 고정 시간 제한은
+# Colab 콜드 스타트(모델 적재 약 58초)를 견디지 못했다. 환경변수는 읽기만 하고 바꾸지 않는다.
+def _ollama_options() -> dict:
+    """{"timeout", "num_ctx", "num_predict"}. 범위를 벗어나면 ValueError(설정 오류)."""
+    timeout = float(os.environ.get("OLLAMA_TIMEOUT", "120"))
+    num_ctx = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
+    num_predict = int(os.environ.get("OLLAMA_MAX_TOKENS", "1024"))
+    if not (0 < timeout <= 1800 and 2048 <= num_ctx <= 131072 and 128 <= num_predict <= 4096):
+        raise ValueError("ollama_options_invalid")
+    return {"timeout": timeout, "num_ctx": num_ctx, "num_predict": num_predict}
+
+
+# 모델 출력 형식 (Ollama 구조화 출력). A처럼 null을 쓰지 않고, 모르는 수량은 0으로 받아 Python이 None으로 바꾼다.
+_INTENTS = ("living_support", "request_caregiver_help", "withdraw", "out_of_scope")
+LIVING_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "intent": {"type": "string", "enum": list(_INTENTS)},
+        "category": {"type": "string", "enum": sorted(_ALLOWED_CATEGORIES)},
+        "items": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "quantity": {"type": "integer"}, "unit": {"type": "string"}},
+            "required": ["name", "quantity", "unit"], "additionalProperties": False}},
+        "remove_items": {"type": "array", "items": {"type": "string"}},
+        "urgency": {"type": "string", "enum": sorted(_ALLOWED_URGENCY)},
+        "answer": {"type": "string"},
+    },
+    "required": ["intent", "category", "items", "remove_items", "urgency", "answer"],
+    "additionalProperties": False,
+}
+
+
 def _ollama_chat(system_prompt: str, user_prompt: str) -> str:
     base_url, model = _local_ollama_config()
+    options = _ollama_options()
     body = json.dumps(
         {
             "model": model,
             "stream": False,
-            "format": "json",
-            "options": {"temperature": 0},
+            "format": LIVING_SCHEMA,
+            "options": {"temperature": 0, "num_ctx": options["num_ctx"], "num_predict": options["num_predict"]},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -165,7 +201,7 @@ def _ollama_chat(system_prompt: str, user_prompt: str) -> str:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urlopen(request, timeout=30) as response:
+    with urlopen(request, timeout=options["timeout"]) as response:
         try:
             response_body = response.read().decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -198,13 +234,21 @@ def _document_values(document: Any) -> dict | None:
     page = metadata.get("pdf_page")
     if not isinstance(page, int) or isinstance(page, bool) or page < 1:
         page = None
-    return {
+    values = {
         "content": content,
         "title": _optional_string(metadata.get("title", metadata.get("source_name"))),
         "publisher": _optional_string(metadata.get("publisher")),
         "url": _optional_string(metadata.get("url")),
         "pdf_page": page,
     }
+    # (6단계) 출처 확인용 선택 키: 자료에 실제로 있을 때만 넣는다. (필수 키 5개는 그대로)
+    for key in ("region", "doc_type", "checked_date", "source_file", "chunk_id"):
+        if _optional_string(metadata.get(key)):
+            values[key] = metadata[key]
+    similarity = metadata.get("similarity")
+    if isinstance(similarity, (int, float)) and not isinstance(similarity, bool):
+        values["similarity"] = float(similarity)
+    return values
 
 
 def _optional_string(value: Any) -> str | None:
@@ -346,7 +390,20 @@ def _clean_state(state: dict | None) -> dict:
             and not _PERSONAL_DATA_PATTERN.search(name)
         ):
             safe_items.append({"name": name.strip(), "quantity": quantity, "unit": unit})
-    return {"turn": turn, "pending_category": pending_category, "pending_items": safe_items}
+    cleaned = {"turn": turn, "pending_category": pending_category, "pending_items": safe_items}
+    # (6단계) 선택 키: 확인한 거주 지역(시·도 이름만), 지역 질문 중인지와 그때의 원래 질문.
+    # 값이 있을 때만 넣는다. (상세 주소는 받지도 저장하지도 않는다)
+    region = state.get("region")
+    if isinstance(region, str) and region in _REGION_NAMES:
+        cleaned["region"] = region
+    if state.get("pending_question") == "region":
+        query = state.get("pending_query")
+        if isinstance(query, str) and 0 < len(query) <= 600:
+            cleaned["pending_question"] = "region"
+            cleaned["pending_query"] = query
+    if state.get("region_asked") is True:
+        cleaned["region_asked"] = True
+    return cleaned
 
 
 def _normalize_items(value: Any) -> list[dict]:
@@ -446,6 +503,246 @@ def _parse_model_output(raw: str) -> dict:
     return result
 
 
+# %% (6단계) 물품·수량 근거 확인
+# 핵심 요약: LLM이 정리한 수량은 사용자가 이번 발화에서 그 물품 가까이에 직접 말한 수량과 같을 때만 인정한다.
+# 근거가 없거나 다르면 수량을 비워(None) 다시 묻는다. "1개"처럼 임의로 채우지 않는다. (명세 2.4 payload.message 규칙)
+_NATIVE_NUMBERS = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "석": 3, "넷": 4, "네": 4, "넉": 4,
+                   "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9}
+_COUNTERS = ("개입|개|병|팩|봉지|봉|판|통|박스|상자|묶음|단|포기|마리|캔|줄|롤|장|권|켤레|벌|세트|인분|알|모|근|"
+             "킬로그램|킬로|kg|그램|g|리터|L|ml")
+_NUMBER_WORD = r"(?:(?:열|스물|스무)?(?:하나|다섯|여섯|일곱|여덟|아홉|둘|셋|넷|한|두|세|석|네|넉)|열|스물|스무)"
+# 숫자는 단위가 없어도, 고유어 수사는 단위가 붙거나 홀로 쓰인 형태(하나·둘·셋…)일 때만 수량으로 본다.
+# ('한 번', '세요', '네, 맞아요' 같은 말을 수량으로 읽지 않기 위함)
+_QUANTITY_PATTERN = re.compile(
+    rf"(?<![\d가-힣])(?P<num>\d{{1,2}}|{_NUMBER_WORD})\s*(?P<unit>{_COUNTERS})?(?![\d])")
+_STANDALONE = {"하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "스물"}
+_EACH_PATTERN = re.compile(r"씩|각각|모두|전부|다\s")
+_REMOVE_PATTERN = re.compile(r"빼|필요\s*없|안\s*사|제외|말고")
+_WITHDRAW_PATTERN = re.compile(
+    r"됐어|됐습니다|됐다|괜찮아|괜찮습니다|필요\s*없|안\s*할래|안\s*해도|안\s*할게|그만|취소|하지\s*마|없던\s*걸로|"
+    r"나중에|다음에|요청\s*안|부탁\s*안|안\s*부탁|안\s*시킬|그냥\s*둬")
+
+
+def _number_value(word: str) -> int | None:
+    """'두'→2, '열두'→12, '스무'→20, '3'→3. 읽을 수 없으면 None."""
+    if word.isdigit():
+        return int(word)
+    base = 0
+    for prefix, value in (("스물", 20), ("스무", 20), ("열", 10)):
+        if word.startswith(prefix):
+            base, word = value, word[len(prefix):]
+            break
+    if not word:
+        return base or None
+    unit = _NATIVE_NUMBERS.get(word)
+    return base + unit if unit else None
+
+
+def _quantities(text: str) -> list[dict]:
+    """발화의 수량 표현 목록 [{"value", "unit", "start", "end"}]"""
+    found = []
+    for match in _QUANTITY_PATTERN.finditer(text):
+        word, unit = match.group("num"), match.group("unit") or ""
+        if not word.isdigit() and not unit:
+            # 단위 없는 고유어는 홀로 쓰인 형태이고 뒤에 한글 낱말이 바로 붙지 않을 때만 인정한다. (예: "둘이요"는 인정)
+            tail = text[match.end():match.end() + 2]
+            if word not in _STANDALONE or (tail[:1] and re.match(r"[가-힣]", tail[:1]) and not tail.startswith(("이", "요", "만", "씩", "랑", "하", "과", "와", "도"))):
+                continue
+        value = _number_value(word)
+        if value is not None and 1 <= value <= 99:
+            found.append({"value": value, "unit": unit, "start": match.start(), "end": match.end()})
+    return found
+
+
+def _ground_items(items: list[dict], user_message: str, previous: list[dict]) -> list[dict]:
+    """LLM 물품 목록의 수량·단위를 이번 발화의 근거로 다시 정한다. 이름 근거 확인은 호출 전에 끝나 있다."""
+    names = [item["name"] for item in items] + [item["name"] for item in previous]
+    spoken = _quantities(user_message)
+    confirmed = {item["name"]: item for item in previous if item["quantity"] is not None}
+    waiting = [item["name"] for item in previous if item["quantity"] is None]
+    grounded = []
+    for item in items:
+        name, quantity = item["name"], item["quantity"]
+        position = user_message.find(name)
+        text_value: dict | None = None
+        if position >= 0:
+            # 1. 이름을 말했으면, 이름 뒤부터 다음 물품 이름 전까지(최대 15자)의 첫 수량만 그 물품의 수량이다.
+            end = position + len(name)
+            stop = min([user_message.find(other, end) for other in names if other != name and user_message.find(other, end) >= 0]
+                       + [end + 15])
+            text_value = next((q for q in spoken if end <= q["start"] < stop), None)
+        elif name in waiting and len(spoken) == 1 and (len(waiting) == 1 or _EACH_PATTERN.search(user_message)):
+            # 2. "두 개"처럼 수량만 답한 경우: 수량을 묻던 물품이 하나뿐이거나 '씩·각각'이 있을 때만 인정한다.
+            text_value = spoken[0]
+        elif name in confirmed:
+            # 3. 이번에 말하지 않은 물품은 이전 턴에 확인한 값을 그대로 쓴다. (LLM이 바꾼 값은 쓰지 않음)
+            grounded.append(dict(confirmed[name]))
+            continue
+        if text_value is not None and quantity == text_value["value"]:
+            grounded.append({"name": name, "quantity": quantity, "unit": text_value["unit"]})
+        else:
+            # 근거가 없거나 LLM 값과 다르면 수량을 비운다. (이전에 확인한 값이 있으면 병합 단계에서 유지됨)
+            grounded.append({"name": name, "quantity": None, "unit": ""})
+    return grounded
+
+
+def _removed_names(requested: Any, user_message: str, current: list[dict]) -> set[str]:
+    """LLM의 remove_items 중, 이름과 '빼·필요 없' 같은 말이 이번 발화에 실제로 있는 것만 지운다."""
+    if not isinstance(requested, list) or not _REMOVE_PATTERN.search(user_message):
+        return set()
+    known = {item["name"] for item in current}
+    return {name for name in requested if isinstance(name, str) and name in known and name in user_message}
+
+
+# %% (6단계) 지역 확인
+# 핵심 요약: 시·도 이름(인천은 구·군 이름 포함)만 찾는다. 인천광역시 자료는 인천 거주가 확인됐거나 사용자가 인천을 직접 물었을 때만
+# 답변 근거로 쓴다. 상세 주소는 찾지도 저장하지도 않는다.
+_REGION_WORDS = {
+    "서울": "서울", "부산": "부산", "대구": "대구", "인천": "인천", "광주": "광주", "대전": "대전", "울산": "울산",
+    "세종": "세종", "경기": "경기", "강원": "강원", "충북": "충북", "충청북": "충북", "충남": "충남", "충청남": "충남",
+    "전북": "전북", "전라북": "전북", "전남": "전남", "전라남": "전남", "경북": "경북", "경상북": "경북",
+    "경남": "경남", "경상남": "경남", "제주": "제주",
+    "부평": "인천", "계양": "인천", "남동구": "인천", "연수구": "인천", "미추홀": "인천", "강화": "인천", "옹진": "인천",
+    "송도": "인천", "청라": "인천", "검단": "인천", "영종": "인천",
+}
+_REGION_NAMES = set(_REGION_WORDS.values())
+_REGION_PATTERN = re.compile("|".join(sorted(_REGION_WORDS, key=len, reverse=True)))
+_RESIDENCE_PATTERN = re.compile(rf"({_REGION_PATTERN.pattern})[가-힣\s]{{0,8}}?(?:살|사는|삽니다|거주|사세요)")
+_MEAL_PATTERN = re.compile(r"식사|밥|급식|도시락|배달|경로식당|반찬|끼니")
+REGIONAL_DOCS = {"인천": "인천광역시"}
+
+
+def _regions(text: str) -> list[str]:
+    return [_REGION_WORDS[m.group(0)] for m in _REGION_PATTERN.finditer(text)]
+
+
+def _residence(text: str) -> str | None:
+    """'인천 부평에 사는데'처럼 사는 곳을 말한 경우의 시·도 이름"""
+    match = _RESIDENCE_PATTERN.search(text)
+    return _REGION_WORDS[match.group(1)] if match else None
+
+
+def _filter_region(evidence: list[dict], residence: str | None, asked: str) -> tuple[list[dict], list[dict]]:
+    """(답변 근거로 쓸 자료, 지역이 맞지 않아 뺀 자료). 지역 표시가 없는 자료(전국·예전 형식)는 그대로 쓴다."""
+    mentioned = set(_regions(asked))
+    allowed, withheld = [], []
+    for item in evidence:
+        region = item.get("region")
+        if region in REGIONAL_DOCS and region != residence and region not in mentioned:
+            withheld.append(item)
+        else:
+            allowed.append(item)
+    return allowed, withheld
+
+
+# %% (6단계) 답변 근거 검사
+# 핵심 요약: 복지제도·기관·전화번호·금액·나이·운영시간 같은 사실은 이번 턴에 LLM에 넘긴 공식 자료 원문으로만 확인한다.
+# 사용자 발화는 사실 근거로 쓰지 않는다. 하나라도 근거가 없으면 LLM 답변 대신 출처 기반 대체 답변을 쓴다.
+_FACT_TERMS = ("노인맞춤돌봄", "푸드뱅크", "푸드마켓", "경로식당", "무료급식", "식사배달", "도시락", "반찬", "긴급복지",
+               "기초연금", "기초생활", "차상위", "의료급여", "장기요양", "바우처", "행정복지센터", "주민센터", "주민자치센터",
+               "복지관", "보건소", "생활지원사", "사회복지사", "노인일자리", "방문요양", "외출동행", "보건복지상담센터",
+               "지원금", "수당")
+_TERM_ALIASES = {"주민센터": ("주민센터", "주민자치센터", "행정복지센터"), "식사배달": ("식사배달", "식사 배달")}
+_GUARANTEE_PATTERN = re.compile(r"(반드시|무조건|확실히|틀림없이|100\s*%|보장)[^.。!?]{0,12}(받|지원|대상|선정|드립|됩니다|돼요)")
+_RRN_PATTERN = re.compile(r"\b\d{6}[- ]?[1-4]\d{6}\b")
+DISCLAIMER = "실제 지원 대상과 내용은 해당 기관 확인이 필요해요."
+NO_EVIDENCE_ANSWER = ("공식 생활지원 자료에서 확인한 내용이 없어 제도나 기관 정보를 "
+                      "안내드리기 어려워요. 필요한 생활 도움을 말씀해 주세요.")
+
+
+def _answer_problems(answer: str, evidence: list[dict]) -> list[str]:
+    """답변에서 근거를 확인하지 못한 사실 목록. 비어 있으면 통과."""
+    source = " ".join(item["content"] for item in evidence)
+    plain_source = re.sub(r"[\s,]", "", source)
+    problems = []
+    # 1. 숫자(전화번호·금액·나이·시간): 쉼표·공백을 뺀 숫자 덩어리가 자료 원문에 있어야 한다.
+    for token in re.findall(r"\d[\d,\-]*\d|\d", answer):
+        digits = re.sub(r"[,\-]", "", token)
+        if digits not in plain_source.replace("-", ""):
+            problems.append(f"number:{token}")
+    # 2. 지원제도·기관 이름: 자료 원문에 있어야 한다. (사용자가 먼저 말한 이름이어도 사실 근거로 보지 않음)
+    for term in _FACT_TERMS:
+        if term in answer and not any(alias in source for alias in _TERM_ALIASES.get(term, (term,))):
+            problems.append(f"term:{term}")
+    # 3. 수급·지원을 보장하는 표현, 주민등록번호 형식
+    if _GUARANTEE_PATTERN.search(answer):
+        problems.append("guarantee")
+    if _RRN_PATTERN.search(answer):
+        problems.append("personal_data")
+    return problems
+
+
+def _first_sentence(text: str, limit: int = 150) -> str:
+    """원문 조각의 첫 문장 (소제목 줄을 건너뜀). 고쳐 쓰지 않고 앞부분만 자른다."""
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not re.match(r"^\d+\.\s", line.strip())]
+    body = " ".join(lines) or " ".join(text.split())
+    match = re.search(r"^(.{10,}?(?:다|요)\.)", body)
+    sentence = match.group(1) if match else body
+    return sentence if len(sentence) <= limit else sentence[:limit].rstrip() + "…"
+
+
+def _fallback_answer(evidence: list[dict]) -> str:
+    """출처 기반 대체 답변: 검색된 자료의 제목·기관과 원문 첫 문장만 쓴다."""
+    lines, seen = ["공식 자료에서 관련 안내를 찾았어요."], set()
+    for item in evidence:
+        key = item.get("title") or item["content"][:20]
+        if key in seen:
+            continue
+        seen.add(key)
+        label = f"{item.get('title') or '생활지원 자료'}({item.get('publisher') or '기관 확인 필요'})"
+        lines.append(f"• {label}: {_first_sentence(item['content'])}")
+        if len(seen) == 2:
+            break
+    return "\n".join(lines)
+
+
+# %% (6단계) 상담 결과 묶음
+def _close_state(state: dict, turn: int, region: str | None) -> dict:
+    """요청 정보를 비운 새 상태. 확인한 거주 지역(시·도)은 같은 상담 동안 유지한다."""
+    new_state = {"turn": turn, "pending_category": None, "pending_items": []}
+    if region:
+        new_state["region"] = region
+    if state.get("region_asked"):
+        new_state["region_asked"] = True
+    return new_state
+
+
+def _simple_ok(answer: str, state: dict, region: str | None, decision: str, trace: list[dict], llm_calls: int) -> dict:
+    """철회·화제 전환처럼 제안 없이 끝내는 정상 결과"""
+    result = _base_result(status="ok", detail_code=None, message="", route="living_support", answer=answer,
+                          conversation_state=_close_state(state, state["turn"] + 1, region),
+                          usage={"llm_calls": llm_calls}, tool_trace=trace)
+    result["decision"] = {"type": decision}
+    return result
+
+
+WITHDRAWN_ANSWER = "알겠어요. 보호자 도움 요청은 진행하지 않을게요. 다른 도움이 필요하시면 말씀해 주세요."
+OUT_OF_SCOPE_ANSWER = "생활지원 상담을 마쳤어요. 날씨나 일정 같은 다른 질문은 한 번 더 말씀해 주세요."
+REGION_QUESTION = ("식사 지원은 지역마다 달라요. 어느 지역(시·도)에 사시는지 알려 주시면 그 지역 자료가 있는지 확인해 볼게요. "
+                   "예: 인천, 서울")
+_CATEGORY_WORDS = {"groceries": "장보기", "daily_necessities": "생필품", "other": "생활"}
+
+SYSTEM_PROMPT = (
+    "너는 SafeMate B 생활지원 상담의 정보 추출 및 답변 도우미다. "
+    "반드시 JSON 객체로만 답하고, 아래 키를 사용한다: "
+    "intent, category, items, remove_items, urgency, answer. "
+    "intent는 request_caregiver_help, living_support, withdraw, out_of_scope 중 하나다. "
+    "보호자에게 물건을 사다 달라는 등 도움 요청이면 request_caregiver_help, 생활지원 제도·기관 안내면 living_support, "
+    "진행 중인 요청을 그만두거나 필요 없다고 하면 withdraw, 날씨·일정처럼 생활지원과 관계없는 말이면 out_of_scope다. "
+    "conversation_state에 pending_items가 있으면 현재 발화가 그 정보의 보충인지 먼저 확인한다. "
+    "물품·수량 보충이면 intent는 request_caregiver_help로 유지한다. "
+    "items는 [{name, quantity, unit}] 형식이며, 사용자가 직접 말한 물품과 수량만 쓴다. 모르는 수량은 0으로 둔다. "
+    "remove_items에는 사용자가 빼 달라고 한 물품 이름만 쓴다. "
+    "공식 지원제도·기관·조건·전화번호·금액에 관한 주장은 제공된 living_evidence에 있는 내용만 말한다. "
+    "region이 '인천'인 자료는 인천광역시 정책이라고 밝히고, 다른 지역에도 적용된다고 말하지 않는다. "
+    "지원 대상이 된다거나 지원을 받을 수 있다고 보장하지 않는다. "
+    "근거가 없으면 공식 자료에서 확인하지 못했다고 말한다. "
+    "요청에 없는 물품·수량·사정은 만들지 않는다. 이름, 전화번호, 주소, 보호자 연락처를 "
+    "묻거나 출력하지 않는다. 보호자는 역할명 caregiver로만 표현한다. "
+    "승인·실행이 끝난 것처럼 말하지 않는다. answer는 어르신이 읽기 쉬운 짧은 한국어 문장으로 쓴다."
+)
+
+
 def run_living_support(
     request: dict | str,
     *,
@@ -453,8 +750,12 @@ def run_living_support(
     index: Any = None,
     conversation_state: dict | None = None,
 ) -> dict:
-    """생활지원 정보를 상담하고, 필요한 경우 보호자 도움을 승인 대기 상태로 제안한다."""
+    """생활지원 정보를 상담하고, 필요한 경우 보호자 도움을 승인 대기 상태로 제안한다.
+
+    (6단계 보완) 물품·수량은 사용자 발화로, 제도·기관 같은 사실은 검색된 공식 자료로만 확인한다.
+    요청 철회·화제 전환을 처리하고, 인천광역시 자료는 지역이 맞을 때만 근거로 쓴다."""
     del device  # 호출 호환성을 위한 자리이며 B 색인 장치는 앱 시작 시 설정한다.
+    # 1. 상태·입력 검사 (팀원 원본과 같음)
     try:
         state = _clean_state(conversation_state)
     except ValueError as exc:
@@ -483,51 +784,67 @@ def run_living_support(
             },
         )
 
-    search_terms = [user_message]
+    # 2. (6단계) 진행 중인 요청의 철회: 물품 이름·수량 없이 '됐어·필요 없어' 같은 말만 하면 LLM을 부르지 않고 끝낸다.
+    pending_names = [item["name"] for item in state["pending_items"]]
+    asking = bool(state.get("pending_category") or pending_names or state.get("pending_question"))
+    region = _residence(user_message) or state.get("region")
+    if (asking and _WITHDRAW_PATTERN.search(user_message)
+            and not any(name in user_message for name in pending_names) and not _quantities(user_message)):
+        return _simple_ok(WITHDRAWN_ANSWER, state, region, "withdrawn", [{"tool": "withdraw_check", "status": "ok"}], 0)
+
+    # 3. (6단계) 지역 질문에 대한 대답이면 원래 질문으로 다시 검색한다. 지역이 아닌 긴 말이면 새 질문으로 본다.
+    region_turn = state.get("pending_question") == "region"
+    query = user_message
+    if region_turn:
+        replied = _regions(user_message)
+        if replied or len(user_message) <= 10:
+            region = replied[0] if replied else region
+            query = state["pending_query"]
+        else:
+            region_turn = False
+    asked_text = query + (" " + user_message if region_turn else "")
+
+    # 4. 검색 (팀원 원본: 색인 객체가 있으면 벡터 검색, 없으면 단순 단어 검색). 오류는 tool_error로 알린다.
+    search_terms = [query]
     if context:
         search_terms.extend(
             str(value) for value in context.values() if isinstance(value, (str, int, float))
         )
     if state.get("pending_category"):
-        search_terms.append(state["pending_category"])
-    search_terms.extend(item["name"] for item in state["pending_items"])
+        search_terms.append(_CATEGORY_WORDS[state["pending_category"]])
+    search_terms.extend(pending_names)
     try:
-        evidence = _search_living_evidence(" ".join(search_terms), index)
+        found = _search_living_evidence(" ".join(search_terms), index)
     except Exception as exc:
         return _error_result(
             "tool_error",
             "rag_search",
             str(exc),
             previous_state,
-            tool_trace=[{"tool": "living_search", "status": "error"}],
+            tool_trace=[{"tool": "living_search", "status": "error",
+                         "mode": "keyword" if index is None else "vector"}],
         )
+    evidence, withheld = _filter_region(found, region, asked_text)
 
-    system_prompt = (
-        "너는 SafeMate B 생활지원 상담의 정보 추출 및 답변 도우미다. "
-        "반드시 JSON 객체로만 답하고, 아래 키를 사용한다: "
-        "intent, category, items, urgency, answer. "
-        "intent는 request_caregiver_help 또는 living_support 중 하나다. "
-        "conversation_state에 pending_items가 있으면 현재 발화가 그 정보의 보충인지 먼저 확인한다. "
-        "물품·수량 보충이면 intent는 request_caregiver_help로 유지한다. "
-        "items는 [{name, quantity, unit}] 형식이며 모르는 수량은 null로 둔다. "
-        "공식 지원제도·기관·조건에 관한 주장은 제공된 living_evidence에 있는 내용만 말한다. "
-        "근거가 없으면 공식 자료에서 확인하지 못했다고 말한다. "
-        "요청에 없는 물품·수량·사정은 만들지 않는다. 이름, 전화번호, 주소, 보호자 연락처를 "
-        "묻거나 출력하지 않는다. 보호자는 역할명 caregiver로만 표현한다. "
-        "승인·실행이 끝난 것처럼 말하지 않는다."
-    )
+    # 5. LLM 호출: 근거마다 번호·지역·문서 종류를 붙여 넘긴다.
+    llm_message = query if not region_turn else f"{query}\n(사용자 거주 지역: {region or '확인하지 못함'})"
     user_prompt = json.dumps(
         {
-            "user_message": user_message,
+            "user_message": llm_message,
             "context": context,
-            "conversation_state": state,
-            "living_evidence": evidence,
+            "conversation_state": {key: state[key] for key in ("turn", "pending_category", "pending_items")},
+            "living_evidence": [
+                {"id": number, "title": item.get("title"), "publisher": item.get("publisher"),
+                 "region": item.get("region", "전국"), "content": item["content"]}
+                for number, item in enumerate(evidence, start=1)
+            ],
         },
         ensure_ascii=False,
     )
-    trace = [{"tool": "living_search", "status": "ok", "result_count": len(evidence)}]
+    trace = [{"tool": "living_search", "status": "ok", "result_count": len(evidence),
+              "mode": "keyword" if index is None else "vector", "withheld_regional": len(withheld)}]
     try:
-        raw_output = _ollama_chat(system_prompt, user_prompt)
+        raw_output = _ollama_chat(SYSTEM_PROMPT, user_prompt)
     except _OllamaInvalidResponseError as exc:
         return _error_result(
             "llm_invalid_output",
@@ -538,10 +855,22 @@ def run_living_support(
             living_evidence=evidence,
             llm_calls=1,
         )
-    except URLError as exc:
+    except HTTPError as exc:
+        # (6단계) 모델 미설치는 Ollama가 HTTP 404로 알린다. 연결 실패와 구분한다.
         return _error_result(
             "llm_unavailable",
-            "connection_refused",
+            "model_not_found" if exc.code == 404 else "ollama_http_error",
+            f"HTTP {exc.code}",
+            previous_state,
+            tool_trace=trace + [{"tool": "ollama", "status": "unavailable"}],
+            living_evidence=evidence,
+            llm_calls=1,
+        )
+    except URLError as exc:
+        timed_out = isinstance(exc.reason, (TimeoutError, socket.timeout))
+        return _error_result(
+            "llm_unavailable",
+            "timeout" if timed_out else "connection_refused",
             str(exc),
             previous_state,
             tool_trace=trace + [{"tool": "ollama", "status": "unavailable"}],
@@ -579,38 +908,30 @@ def run_living_support(
             llm_calls=1,
         )
 
+    # 6. 모델 출력 검사. 물품 이름은 이번 발화와 이전에 확인한 물품에만 근거한다. (A가 넘긴 context는 근거가 아님)
     trace.append({"tool": "ollama", "status": "ok"})
     try:
         parsed = _parse_model_output(raw_output)
         intent = parsed.get("intent")
-        if not isinstance(intent, str) or intent not in {
-            "request_caregiver_help",
-            "living_support",
-        }:
+        if not isinstance(intent, str) or intent not in _INTENTS:
             raise ValueError("model_intent_invalid")
         category = parsed.get("category")
         if not isinstance(category, str) or category not in _ALLOWED_CATEGORIES:
             category = state.get("pending_category") or "other"
-        if state.get("pending_category"):
-            intent = "request_caregiver_help"
-        items = _normalize_items(parsed.get("items", []))
-        item_source = user_message + " " + " ".join(
-            str(value) for value in (context or {}).values() if isinstance(value, str)
-        )
-        item_source = item_source + " " + " ".join(
-            item["name"] for item in state["pending_items"]
-        )
+        raw_items = parsed.get("items", [])
+        if isinstance(raw_items, list):
+            raw_items = [dict(item, quantity=None) if isinstance(item, dict) and item.get("quantity") == 0 else item
+                         for item in raw_items]
+        items = _normalize_items(raw_items)
+        item_source = user_message + " " + " ".join(pending_names)
         if any(item["name"] not in item_source for item in items):
             raise ValueError("model_item_not_in_user_request")
-        items = _merge_items(state["pending_items"], items)
         urgency = parsed.get("urgency", "normal")
         if not isinstance(urgency, str) or urgency not in _ALLOWED_URGENCY:
             urgency = "normal"
         answer = parsed.get("answer")
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("model_answer_invalid")
-        if _PERSONAL_DATA_PATTERN.search(answer):
-            raise ValueError("personal_data_not_allowed")
     except ValueError as exc:
         return _error_result(
             "llm_invalid_output",
@@ -622,16 +943,25 @@ def run_living_support(
             llm_calls=1,
         )
 
-    limitations = []
-    if not evidence:
-        limitations.append("공식 생활지원 자료에서 근거를 찾지 못했습니다.")
-        if intent == "living_support":
-            answer = (
-                "공식 생활지원 자료에서 확인한 내용이 없어 제도나 기관 정보를 "
-                "안내드리기 어려워요. 필요한 생활 도움을 말씀해 주세요."
-            )
+    # 7. (6단계) 철회·화제 전환: 이번 발화에 물품 이름이나 수량이 있으면 요청 보충으로 본다.
+    supplies = bool(items) or bool(_quantities(user_message)) or any(name in user_message for name in pending_names)
+    if intent == "withdraw" and not supplies:
+        return _simple_ok(WITHDRAWN_ANSWER if asking else "알겠어요. 다른 도움이 필요하시면 말씀해 주세요.",
+                          state, region, "withdrawn", trace, 1)
+    if intent == "out_of_scope" and not supplies:
+        return _simple_ok(OUT_OF_SCOPE_ANSWER, state, region, "out_of_scope", trace, 1)
+    if state.get("pending_category"):
+        intent = "request_caregiver_help"
+    elif region_turn or intent in ("withdraw", "out_of_scope"):
+        intent = "living_support" if region_turn or not items else "request_caregiver_help"
 
+    limitations = []
     if intent == "request_caregiver_help":
+        # 8. 보호자 도움 요청: 수량·단위를 발화 근거로 다시 정하고, 빼 달라는 물품을 지운 뒤 이전 확인 내용과 합친다.
+        grounded = _ground_items(items, user_message, state["pending_items"])
+        items = _merge_items(state["pending_items"], grounded)
+        removed = _removed_names(parsed.get("remove_items"), user_message, items)
+        items = [item for item in items if item["name"] not in removed]
         missing_fields = []
         reasons = {}
         if not items:
@@ -641,16 +971,20 @@ def run_living_support(
             missing_fields.append("quantity")
             reasons["quantity"] = "각 물품의 수량을 확인해야 합니다."
         if missing_fields:
+            unknown = [item["name"] for item in items if item["quantity"] is None]
             question = (
                 "도움을 요청할 물품을 말씀해 주세요."
                 if missing_fields == ["items"]
-                else "물품을 각각 얼마나 준비하면 될까요?"
+                else (f"{unknown[0]}은(는) 얼마나 준비하면 될까요?" if len(unknown) == 1
+                      else f"{', '.join(unknown)}을(를) 각각 얼마나 준비하면 될까요?")
             )
             new_state = {
                 "turn": state["turn"] + 1,
                 "pending_category": category,
                 "pending_items": items,
             }
+            if region:
+                new_state["region"] = region
             return _base_result(
                 status="needs_input",
                 detail_code=(
@@ -712,11 +1046,7 @@ def run_living_support(
             message="",
             route="living_support",
             answer="보호자께 전달할 요청을 준비했어요. 내용을 확인한 뒤 승인해 주세요.",
-            conversation_state={
-                "turn": state["turn"] + 1,
-                "pending_category": None,
-                "pending_items": [],
-            },
+            conversation_state=_close_state(state, state["turn"] + 1, region),
             proposed_action=proposed_action,
             usage={"llm_calls": 1},
             tool_trace=trace,
@@ -724,22 +1054,54 @@ def run_living_support(
             living_evidence=evidence,
         )
 
-    return _base_result(
+    # 9. (6단계) 생활지원 안내: 인천 식사 지원 자료가 검색됐는데 거주지를 모르면 지역을 한 번만 묻는다.
+    if (withheld and region is None and not region_turn and not state.get("region_asked")
+            and _MEAL_PATTERN.search(query)):
+        new_state = {"turn": state["turn"] + 1, "pending_category": None, "pending_items": [],
+                     "pending_question": "region", "pending_query": query, "region_asked": True}
+        return _base_result(
+            status="needs_input", detail_code="missing_region", message="", route="needs_clarification",
+            answer=REGION_QUESTION, conversation_state=new_state, missing_fields=["region"],
+            clarification={"fields": ["region"], "question": REGION_QUESTION,
+                           "reasons": {"region": "지역에 따라 적용되는 공식 자료가 다릅니다."}},
+            usage={"llm_calls": 1}, tool_trace=trace)
+    if withheld:
+        limitations.append("인천광역시 자료는 인천 거주가 확인되지 않아 답변 근거에서 뺐습니다."
+                           if region is None else f"인천광역시 자료는 거주 지역({region})과 달라 답변 근거에서 뺐습니다.")
+
+    # 10. 답변 근거 검사: 자료가 없으면 고정 안내, 근거 없는 사실이 있으면 출처 기반 대체 답변.
+    if not evidence:
+        limitations.append("공식 생활지원 자료에서 근거를 찾지 못했습니다.")
+        answer = NO_EVIDENCE_ANSWER
+    else:
+        problems = _answer_problems(answer, evidence)
+        if problems:
+            limitations.append("답변에 공식 자료로 확인하지 못한 내용이 있어 자료 원문으로 안내했습니다: " + ", ".join(problems))
+            trace.append({"tool": "answer_check", "status": "fallback", "problems": problems})
+            answer = _fallback_answer(evidence)
+        else:
+            trace.append({"tool": "answer_check", "status": "ok"})
+        regional = [item for item in evidence if item.get("region") in REGIONAL_DOCS]
+        if regional:
+            title = regional[0].get("title") or "생활지원 자료"
+            answer = answer.strip() + f"\n※ 참고한 자료 중 '{title}'은(는) 인천광역시 정책이에요."
+            if region and region != "인천":
+                answer += f" 말씀하신 거주 지역({region})에는 적용되지 않을 수 있어요."
+        answer = answer.strip() + "\n" + DISCLAIMER
+
+    result = _base_result(
         status="ok",
         detail_code=None,
         message="",
         route="living_support",
         answer=answer.strip(),
-        conversation_state={
-            "turn": state["turn"] + 1,
-            "pending_category": None,
-            "pending_items": [],
-        },
+        conversation_state=_close_state(state, state["turn"] + 1, region),
         usage={"llm_calls": 1},
         tool_trace=trace,
         limitations=limitations,
         living_evidence=evidence,
     )
+    return result
 
 
 def _validate_action(action: Any) -> tuple[bool, str]:
@@ -883,7 +1245,26 @@ def _find_existing_record(path: Path, action_id: str) -> dict | None:
 
 
 def execute_living_action(proposed_action: dict) -> dict:
-    """승인된 요청만 실제 전송 없이 JSONL 모의 기록으로 남긴다."""
+    """승인된 요청만 실제 전송 없이 JSONL 모의 기록으로 남긴다. (공개 계약 2.3: 경로는 SAFEMATE_ACTION_LOG → 기본 경로)"""
+    return _execute_living_action(proposed_action, None)
+
+
+# %% (6단계) 기록 경로를 고정한 실행 함수
+# 핵심 요약: SAFEMATE_ACTION_LOG는 프로세스 전체에 영향을 주는 환경변수다. 앱·데모·테스트가 이 값을 바꾸지 않고도
+# 서로 다른 기록 파일을 쓰도록, 경로를 처음에 묶어 둔 실행 함수를 만든다. 검증·승인 확인·중복 방지·잠금은 공개 함수와 같다.
+def make_living_executor(log_path: str | Path):
+    """execute_living_action과 같은 모양(proposed_action → dict)의 실행 함수. 환경변수를 읽거나 바꾸지 않는다."""
+    path = Path(log_path).expanduser()
+
+    def execute_living_action_at(proposed_action: dict) -> dict:
+        return _execute_living_action(proposed_action, path)
+
+    execute_living_action_at.log_path = path  # type: ignore[attr-defined]  # 기록 읽기 함수가 같은 경로를 쓰도록 공개
+    return execute_living_action_at
+
+
+def _execute_living_action(proposed_action: dict, fixed_path: Path | None) -> dict:
+    """공통 처리. fixed_path가 None이면 공개 계약대로 환경변수·기본 경로를 쓴다."""
     action_id = (
         proposed_action.get("action_id")
         if isinstance(proposed_action, dict)
@@ -924,7 +1305,7 @@ def execute_living_action(proposed_action: dict) -> dict:
         }
 
     try:
-        path = _action_log_path()
+        path = fixed_path if fixed_path is not None else _action_log_path()
         with _locked_log(path):
             existing = _find_existing_record(path, action_id)
             if existing is not None:
