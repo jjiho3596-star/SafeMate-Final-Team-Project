@@ -418,6 +418,65 @@ class B_Errors(BCase):
                          {"region": "전국", "doc_type": "official_web_print"})
 
 
+# %% B층 5-1. 실측 결함 D1~D4 (2026-11-29 L층 1차 6_BL_20261129_151355_a4230a의 실제 Qwen 출력 재생)
+class B_LiveDefects(BCase):
+    def test_B28_service_names_as_items_do_not_drop_info_answer(self):
+        """B28 D1: 정보 질문에 모델이 서비스 이름을 items에 넣어도 답변을 버리지 않는다. (수정 전: llm_invalid_output)"""
+        message = "나는 서울 사는데 인천 경로식당 무료급식 이용할 수 있어?"
+        raw = model(category="groceries", items=[item("경로식당 무료급식", 0, "회"), item("재가노인 식사배달", 0, "회")],
+                    answer="인천광역시에서 제공하는 경로식당 무료급식은 60세 이상 노인을 대상으로 무료 식사를 제공합니다.")
+        result = self.run_b({message: raw}, message, index=FakeIndex([EV_INCHEON]))
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("적용되지 않을 수 있어요", result["answer"])
+
+    def test_B29_region_turn_items_do_not_drop_answer(self):
+        """B29 D1: 지역 대답 턴('인천이요')에 모델이 '밥'을 물품으로 내도 원래 질문의 답을 준다."""
+        index = FakeIndex([EV_INCHEON, EV_FOOD])
+        asked = self.run_b({}, "밥 배달해 주는 서비스 있어?", index=index)
+        raw = model(category="groceries", items=[item("밥", 0, "개")],
+                    answer="인천광역시 재가노인 식사배달은 지원기준 1인 1식 4,000원입니다.")
+        result = self.run_b({"밥 배달해 주는 서비스 있어?": raw}, "인천이요", index=index, state=asked["conversation_state"])
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("4,000원", result["answer"])
+
+    def test_B30_need_with_goods_becomes_help_request(self):
+        """B30 D2: '우유가 필요해'를 모델이 안내(living_support)·수량 1로 내도 도움 요청으로 보고 수량을 묻는다."""
+        raw = model(category="groceries", items=[item("우유", 1, "개")], answer="우유를 추가로 준비해 주세요.")
+        result = self.run_b({"우유가 필요해": raw}, "우유가 필요해")
+        self.assertEqual((result["status"], result["missing_fields"]), ("needs_input", ["quantity"]))
+        self.assertIsNone(result["proposed_action"])
+
+    def test_B31_shopping_difficulty_offers_help(self):
+        """B31 D3: '장보기가 혼자 힘들어'는 안내 뒤에 물품을 묻고(B 상담 유지), 다음 턴 물품·수량으로 카드를 만든다.
+        '장보기'는 물품이 아니다. 서비스를 묻는 질문은 안내로 끝난다."""
+        raw = model(category="groceries", items=[item("장보기", 1, "회")],
+                    answer="장보기는 어려우실 텐데, 보호자에게 장보기를 도와달라고 부탁해 주세요.")
+        asked = self.run_b({"장보기가 혼자 힘들어": raw}, "장보기가 혼자 힘들어")
+        self.assertEqual((asked["status"], asked["missing_fields"]), ("needs_input", ["items"]))
+        self.assertIn(b_living.OFFER_QUESTION, asked["answer"])
+        card = self.run_b({"우유 두 개랑 계란 한 판": model(intent="living_support", category="groceries",
+                                                       items=[item("우유", 2, "개"), item("계란", 1, "판")])},
+                          "우유 두 개랑 계란 한 판", state=asked["conversation_state"])
+        self.assertEqual(card["proposed_action"]["payload"]["items"], [item("우유", 2, "개"), item("계란", 1, "판")])
+        info = self.run_b({}, "혼자 장 보러 가기가 너무 힘들어. 도와주는 서비스가 있을까?")
+        self.assertEqual(info["status"], "ok")
+
+    def test_B33_info_question_with_goods_stays_info(self):
+        """B33 D5(2차 실측): '형편이 어려워서 먹을 게 떨어져 가. 식료품 지원 받을 데 있어?'는 안내로 답하고 수량을 묻지 않는다."""
+        message = "형편이 어려워서 먹을 게 떨어져 가. 식료품 지원 받을 데 있어?"
+        raw = model(category="groceries", items=[item("식료품", 0, "")], answer="푸드뱅크에서 식품을 지원해요.")
+        result = self.run_b({message: raw}, message, index=FakeIndex([EV_FOOD]))
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result["answer"].startswith("푸드뱅크에서 식품을 지원해요."))
+
+    def test_B32_title_and_publisher_are_source(self):
+        """B32 D4: 근거 문서의 제목·발행 기관에 있는 '보건복지상담센터 129'는 근거로 인정한다."""
+        chunk = dict(EV_129, content="2. 상담 운영시간\n일반 전화상담은 평일 오전 9시부터 오후 6시까지 운영합니다.")
+        result = self.run_b({"복지 상담은 어디에 물어봐?": model(answer="보건복지상담센터 129로 평일 오전 9시부터 문의하세요.")},
+                            "복지 상담은 어디에 물어봐?", index=FakeIndex([chunk]))
+        self.assertTrue(result["answer"].startswith("보건복지상담센터 129로"))
+
+
 # %% B층 6. 기록 경로를 묶은 실행 함수 (요청 2)
 def approved_action(note=""):
     items = [item("우유", 1, "개")]
@@ -728,6 +787,21 @@ class G_GraphIntegration(ts.AgentCase):
         graph = self.make(b_index=lr.UnavailableLivingIndex("document_error", "PDF 없음"))
         view = self.say(graph, SHOP)
         self.assertEqual((view["debug"]["status"], view["pending"]), ("tool_error", None))
+
+    def test_G12_a_answer_failure_still_hands_off_to_b(self):
+        """G12 D6(2차 실측): A 이해 단계가 living_support인데 A 답변 단계만 실패(llm_invalid_output)해도 B로 넘긴다.
+        B가 연결되지 않은 그래프에서는 기존처럼 A 안전 문장으로 끝난다."""
+        failed = tsg.a_result(status="llm_invalid_output", detail_code="answer_verification", route="error",
+                              answer="죄송해요, 지금은 답변을 정리하지 못했어요.",
+                              llm={"understanding": {"intent": "living_support", "user_goal": "장보기 도움"}})
+        view = self.say(self.make(a_runner=ts.FakeA(failed)), SHOP)
+        self.assertEqual((view["debug"]["feature"], view["active_feature"]), ("B", "B"))
+        self.assertEqual(self.fake_b.prompts[-1]["context"]["user_goal"], "장보기 도움")
+        alone = sg.send_message(self.graph(a_runner=ts.FakeA(failed)), sg.new_thread_id(), SHOP)
+        self.assertEqual(alone["debug"]["feature"], "A")
+        other = tsg.a_result(status="llm_invalid_output", route="error", answer="죄송해요.",
+                             llm={"understanding": {"intent": "weather_question"}})
+        self.assertEqual(self.say(self.make(a_runner=ts.FakeA(other)), "비 와?")["debug"]["feature"], "A")
 
     def test_G11_create_app_wiring_without_device(self):
         """G11 create_app 연결: 색인 실패 시 사용 불가 색인, 기록 경로 묶음, 환경변수 보존 (장치·색인은 가짜)"""

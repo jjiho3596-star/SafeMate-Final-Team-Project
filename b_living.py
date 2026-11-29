@@ -652,7 +652,8 @@ NO_EVIDENCE_ANSWER = ("공식 생활지원 자료에서 확인한 내용이 없�
 
 def _answer_problems(answer: str, evidence: list[dict]) -> list[str]:
     """답변에서 근거를 확인하지 못한 사실 목록. 비어 있으면 통과."""
-    source = " ".join(item["content"] for item in evidence)
+    # (6단계 실측 D4) 공식 출처 정보인 문서 제목·발행 기관도 근거다. (예: 제목의 '보건복지상담센터 129')
+    source = " ".join(" ".join(str(item.get(key) or "") for key in ("content", "title", "publisher")) for item in evidence)
     plain_source = re.sub(r"[\s,]", "", source)
     problems = []
     # 1. 숫자(전화번호·금액·나이·시간): 쉼표·공백을 뺀 숫자 덩어리가 자료 원문에 있어야 한다.
@@ -721,6 +722,35 @@ OUT_OF_SCOPE_ANSWER = "생활지원 상담을 마쳤어요. 날씨나 일정 같
 REGION_QUESTION = ("식사 지원은 지역마다 달라요. 어느 지역(시·도)에 사시는지 알려 주시면 그 지역 자료가 있는지 확인해 볼게요. "
                    "예: 인천, 서울")
 _CATEGORY_WORDS = {"groceries": "장보기", "daily_necessities": "생필품", "other": "생활"}
+
+# (6단계 실측 보완) 물품이 아닌 말(활동·서비스 이름)은 도움 요청 물품에서 뺀다. (예: 모델이 '장보기 1회'를 물품으로 냄)
+_NON_GOODS_PATTERN = re.compile(r"장보기|장\s*보|쇼핑|외출|도움|서비스|식사|배달|급식|상담|지원|돌봄|병원|산책|동행")
+_NEED_PATTERN = re.compile(r"필요|떨어|사다|사\s*와|사\s*줘|사\s*다\s*줘|구매|부족|없어|다\s*썼")
+_SHOP_PATTERN = re.compile(r"장보기|장\s*보|장을\s*보|장\s*봐|사다|사\s*와|사\s*줘")
+_INFO_PATTERN = re.compile(r"서비스|제도|어디|기관|신청|지원\s*(을|받)|있을까|있어\?|있나|방법|알려")
+OFFER_QUESTION = "필요한 물품과 수량을 말씀해 주시면 보호자께 장보기 도움을 요청할 수 있어요. (예: 우유 두 개, 계란 한 판)"
+
+
+def _checked_info_answer(answer: str, evidence: list[dict], region: str | None,
+                         limitations: list[str], trace: list[dict]) -> str:
+    """생활지원 안내 답변: 근거가 없으면 고정 안내, 근거 없는 사실이 있으면 출처 기반 대체 답변, 인천 자료·확인 문장 표시"""
+    if not evidence:
+        limitations.append("공식 생활지원 자료에서 근거를 찾지 못했습니다.")
+        return NO_EVIDENCE_ANSWER
+    problems = _answer_problems(answer, evidence)
+    if problems:
+        limitations.append("답변에 공식 자료로 확인하지 못한 내용이 있어 자료 원문으로 안내했습니다: " + ", ".join(problems))
+        trace.append({"tool": "answer_check", "status": "fallback", "problems": problems})
+        answer = _fallback_answer(evidence)
+    else:
+        trace.append({"tool": "answer_check", "status": "ok"})
+    regional = [item for item in evidence if item.get("region") in REGIONAL_DOCS]
+    if regional:
+        title = regional[0].get("title") or "생활지원 자료"
+        answer = answer.strip() + f"\n※ 참고한 자료 중 '{title}'은(는) 인천광역시 정책이에요."
+        if region and region != "인천":
+            answer += f" 말씀하신 거주 지역({region})에는 적용되지 않을 수 있어요."
+    return answer.strip() + "\n" + DISCLAIMER
 
 SYSTEM_PROMPT = (
     "너는 SafeMate B 생활지원 상담의 정보 추출 및 답변 도우미다. "
@@ -922,10 +952,17 @@ def run_living_support(
         if isinstance(raw_items, list):
             raw_items = [dict(item, quantity=None) if isinstance(item, dict) and item.get("quantity") == 0 else item
                          for item in raw_items]
-        items = _normalize_items(raw_items)
+        # (6단계 실측 D1) 정보 상담에서 모델이 서비스 이름을 items에 넣는 경우가 있어(예: '재가노인 식사배달'),
+        # 물품 형식 오류나 근거 없는 물품은 '물품을 실제로 쓰는 도움 요청'일 때만 오류로 본다.
+        try:
+            items = _normalize_items(raw_items)
+        except ValueError:
+            if intent != "living_support" or state.get("pending_category"):
+                raise
+            items = []
+        items = [item for item in items if not _NON_GOODS_PATTERN.search(item["name"])]
         item_source = user_message + " " + " ".join(pending_names)
-        if any(item["name"] not in item_source for item in items):
-            raise ValueError("model_item_not_in_user_request")
+        ungrounded = [item["name"] for item in items if item["name"] not in item_source]
         urgency = parsed.get("urgency", "normal")
         if not isinstance(urgency, str) or urgency not in _ALLOWED_URGENCY:
             urgency = "normal"
@@ -954,6 +991,15 @@ def run_living_support(
         intent = "request_caregiver_help"
     elif region_turn or intent in ("withdraw", "out_of_scope"):
         intent = "living_support" if region_turn or not items else "request_caregiver_help"
+    elif (intent == "living_support" and items and not ungrounded and _NEED_PATTERN.search(user_message)
+          and not _INFO_PATTERN.search(user_message)):
+        # (2차 실측 D5) '식료품 지원 받을 데 있어?'처럼 제도를 묻는 말은 도움 요청으로 바꾸지 않는다.
+        # (6단계 실측 D2) '우유가 필요해'처럼 사용자가 직접 말한 물품과 필요·구매 표현이 있으면 도움 요청으로 보고 수량을 묻는다.
+        intent = "request_caregiver_help"
+    if intent == "request_caregiver_help" and ungrounded:
+        # 팀원 원본 규칙 유지: 사용자가 말하지 않은 물품으로는 도움 요청을 만들지 않는다.
+        return _error_result("llm_invalid_output", "understanding", "model_item_not_in_user_request", previous_state,
+                             tool_trace=trace, living_evidence=evidence, llm_calls=1)
 
     limitations = []
     if intent == "request_caregiver_help":
@@ -1070,24 +1116,21 @@ def run_living_support(
                            if region is None else f"인천광역시 자료는 거주 지역({region})과 달라 답변 근거에서 뺐습니다.")
 
     # 10. 답변 근거 검사: 자료가 없으면 고정 안내, 근거 없는 사실이 있으면 출처 기반 대체 답변.
-    if not evidence:
-        limitations.append("공식 생활지원 자료에서 근거를 찾지 못했습니다.")
-        answer = NO_EVIDENCE_ANSWER
-    else:
-        problems = _answer_problems(answer, evidence)
-        if problems:
-            limitations.append("답변에 공식 자료로 확인하지 못한 내용이 있어 자료 원문으로 안내했습니다: " + ", ".join(problems))
-            trace.append({"tool": "answer_check", "status": "fallback", "problems": problems})
-            answer = _fallback_answer(evidence)
-        else:
-            trace.append({"tool": "answer_check", "status": "ok"})
-        regional = [item for item in evidence if item.get("region") in REGIONAL_DOCS]
-        if regional:
-            title = regional[0].get("title") or "생활지원 자료"
-            answer = answer.strip() + f"\n※ 참고한 자료 중 '{title}'은(는) 인천광역시 정책이에요."
-            if region and region != "인천":
-                answer += f" 말씀하신 거주 지역({region})에는 적용되지 않을 수 있어요."
-        answer = answer.strip() + "\n" + DISCLAIMER
+    answer = _checked_info_answer(answer, evidence, region, limitations, trace)
+
+    # 11. (6단계 실측 D3) '장보기가 혼자 힘들어'처럼 장보기 어려움만 말하고 물품·제도 질문이 없으면,
+    # 안내 뒤에 보호자 도움 요청을 제안하며 물품을 묻는다. (명세 3.9 화면 흐름: B의 질문)
+    if not items and _SHOP_PATTERN.search(user_message) and not _INFO_PATTERN.search(user_message) and not region_turn:
+        question = OFFER_QUESTION
+        new_state = {"turn": state["turn"] + 1, "pending_category": "groceries", "pending_items": []}
+        if region:
+            new_state["region"] = region
+        return _base_result(
+            status="needs_input", detail_code="missing_items", message="", route="needs_clarification",
+            answer=answer.strip() + "\n" + question, conversation_state=new_state, missing_fields=["items"],
+            clarification={"fields": ["items"], "question": question,
+                           "reasons": {"items": "도움을 요청할 물품을 확인하지 못했습니다."}},
+            usage={"llm_calls": 1}, tool_trace=trace, limitations=limitations, living_evidence=evidence)
 
     result = _base_result(
         status="ok",

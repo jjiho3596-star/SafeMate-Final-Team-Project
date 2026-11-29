@@ -574,16 +574,29 @@ def build_graph(*, a_runner: Callable = run_outing_decision, a_device: str | Non
                 updates["pending_action"] = wrap_outing_proposal(proposal, now_iso())
 
         # 4. 생활 지원 요청이면 B로 넘길 context만 만든다. (A 대화 상태는 넘기지 않음)
-        if result.get("route") == "living_support":
+        to_b = wants_living_support(result)
+        if to_b:
             llm = result.get("llm")
             understanding = llm.get("understanding") if isinstance(llm, dict) else None
             goal = understanding.get("user_goal") if isinstance(understanding, dict) else None
             updates["handoff_context"] = {"source": "outing_decision", "user_goal": goal if isinstance(goal, str) else ""}
 
         # 5. (5단계) 일정 저장소 연결 시: A 제안은 저장된 일정과 연결하고, 일정 요청·재확인 신호는 schedule_node로 보낸다.
-        if schedule_store is not None and not problems:
+        if schedule_store is not None and not problems and not (to_b and result.get("route") != "living_support"):
             route_after_outing(state, result, updates, schedule_store)
         return updates
+
+    # %% 2-0) (6단계) A → B 넘김 판단
+    # 핵심 요약: A의 이해 단계가 생활 지원으로 판단했는데 A의 답변 단계만 실패한 경우(실측: 답변 검증 실패·응답 형식 오류)에도
+    # B로 넘긴다. A의 답변은 B 답변으로 바뀌고, 승인 카드는 B가 만든 것만 쓰므로 안전 조건은 같다. B가 연결된 경우만 해당한다.
+    def wants_living_support(result: dict[str, Any]) -> bool:
+        if result.get("route") == "living_support":
+            return True
+        if b_runner is None or result.get("status") != "llm_invalid_output" or result.get("proposed_action"):
+            return False
+        llm = result.get("llm")
+        understanding = llm.get("understanding") if isinstance(llm, dict) else None
+        return isinstance(understanding, dict) and understanding.get("intent") == "living_support"
 
     # %% 2-1) (5단계) A 결과의 일정 연결·넘김
     # 핵심 요약: ① A의 외출 시간 변경 제안은 승인 카드를 만들기 전에 저장된 일정과 연결한다(대상·버전·변경 전 내용 확보).
@@ -934,7 +947,7 @@ def build_graph(*, a_runner: Callable = run_outing_decision, a_device: str | Non
             return "approval"
         if with_schedule and state.get("feature") == "A" and (state.get("routing") or {}).get("next") == "schedule_node":
             return "schedule_node"
-        if state.get("feature") == "A" and (state.get("last_result") or {}).get("route") == "living_support":
+        if state.get("feature") == "A" and wants_living_support(state.get("last_result") or {}):
             return "b_node"
         return END
 
