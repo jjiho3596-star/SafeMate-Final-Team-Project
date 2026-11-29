@@ -1,7 +1,12 @@
 # SafeMate A·B기능 공통 인터페이스 명세서
 
-- 기준일: 2026-11-29 (5단계 일정 기능·장치 자동 선택·실제 환경 측정 반영)
-- 기준 코드: `feature/outing` 커밋 `3b34ee8`(운영 코드·측정 도구), `8fe0fd4`(실행 환경 파일)
+- 기준일: 2026-11-29 (6단계 B기능 통합 반영. 5단계 일정 기능·장치 자동 선택·실제 환경 측정 포함)
+- 기준 코드: `feature/outing` 6단계 커밋(B 통합은 3.11), 5단계 `3b34ee8`(운영 코드·측정 도구)·`8fe0fd4`(실행 환경 파일)
+- **이번 개정(6단계 B 통합)에서 고친 곳**
+  - **2장 본문: 바꾸지 않았습니다.** 팀원 구현이 2장 계약을 지켰고, 6단계 보완은 계약 안에서 했습니다.
+    - 공개 함수 3개의 시그니처·반환 키는 그대로입니다.
+    - 근거·상태에는 선택 키만 더했습니다.
+  - 머리말 함수 표의 B 상태, 3장 3.11(B기능 통합) 새로 씀, 4장 4.4·4.5
   - 1단계 `a_outing.py`, 2단계 `safety_rag.py`, 3단계 `outing_decision.py`, 4단계 `safemate_graph.py`
   - 5단계 `schedule_store.py`·`schedule_service.py`·`schedule_agent.py`·`device_utils.py`
 - `a_outing.py`·`safety_rag.py`는 5단계에서도 바꾸지 않았습니다(커밋 `c4e2ca0`과 git blob 동일).
@@ -27,7 +32,7 @@
 
 - [구현됨]은 Mock 테스트 기준입니다.
 - 실제 Ollama·Open-Meteo·Intel XPU로 어디까지 확인했는지는 4장 표에 따로 적었습니다.
-- **B기능은 팀원 브랜치 `feature/living`에 구현되어 있지만 이 브랜치(`feature/outing`)에 아직 통합하지 않았습니다.** 그래서 실제 A·B 통합은 검증하지 않았습니다. 그래프의 B 연결부는 2장 계약을 지키는 가짜 B로만 확인했습니다.
+- (6단계) **B기능은 팀원 구현(`feature/living` `9b52295`)을 병합해 통합했습니다.** 실제 B 벡터 색인·실제 Qwen 확인 범위는 3.11·4.5에 있습니다.
 
 B기능 담당자는 **2장만 AI에게 전달해도** 상담 함수와 모의 실행 함수를 만들 수 있게 썼습니다.
 2장에서 A기능 쪽 정보가 필요한 부분(공통 승인 데이터 구조)은 2장 안에 다시 적어 두었습니다.
@@ -37,12 +42,14 @@ B기능 담당자는 **2장만 AI에게 전달해도** 상담 함수와 모의 �
 | A 1단계 | `get_outing_weather()`, `resolve_city_coordinates()`, `parse_outing_time()` | [구현됨] | A기능 |
 | A 2단계 | `configure_embedding_device()`, `prepare_safety_index()`, `search_safety_guidance()` | [구현됨] | A기능 |
 | A 3단계 | `run_outing_decision()`, (5단계 확장) `run_outing_decision_with_schedule()` | [구현됨] (1.3) | A기능 |
-| B 상담 | `run_living_support()` | [제안] (팀원 브랜치에 구현, 이 브랜치에 미통합) | B기능 담당 |
-| B 모의 실행 | `execute_living_action()` | [제안] (팀원 브랜치에 구현, 이 브랜치에 미통합) | B기능 담당 |
+| B 상담 | `run_living_support()`, `build_help_message()` | [구현됨] (2장 계약, 6단계 보완 3.11) | B기능 담당(원본), 통합 담당(6단계 보완) |
+| B 모의 실행 | `execute_living_action()`, (6단계) `make_living_executor()` | [구현됨] (2.3, 3.11) | B기능 담당(원본), 통합 담당(6단계 추가) |
+| 6단계 B RAG | `living_rag.prepare_living_index()`, `LivingIndex.similarity_search()` | [구현됨] (3.11) | 통합 담당 |
+| 6단계 앱 | `safemate_app.create_app()` (일정 저장소 → 장치 선택 → B 색인 → 공통 그래프) | [구현됨] (3.11) | 통합 담당 |
 | 4단계 공통 | `build_graph()`, `send_message()`, `press_button()`, `end_consultation()`, `runtime_report()` 등 (LangGraph 그래프, 승인·거절 처리) | [구현됨] (3장) | 통합 담당 |
 | 5단계 일정 | `run_schedule_request()`(일정 상담), `ScheduleStore`(JSON 저장소), `apply_schedule_action()`·`apply_outing_change()`(승인 후 저장), `link_outing_proposal()`(A 제안 → 일정 연결) | [구현됨] (3.7·3.10) | 통합 담당 |
 | 5단계 장치 | `select_embedding_device()`, `select_torch_device()`, `ollama_report()` (CUDA → XPU → CPU 자동 선택, Ollama 추론 장치 별도 보고) | [구현됨] (3.6·3.10) | 통합 담당 |
-| 6단계 | Gradio 화면, 최종 통합 | [제안] (3.6). 같은 앱 함수를 쓰는 콘솔 실행기 `run_safemate.py`는 [구현됨] | 통합 담당 |
+| 7단계 | Gradio 화면 | [제안] (3.6). 같은 앱 함수를 쓰는 콘솔 실행기 `run_safemate.py`는 [구현됨](6단계 B 연결) | 통합 담당 |
 
 ---
 
@@ -1033,6 +1040,76 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 - CLI: `python device_utils.py --device auto --ollama-probe`
   - 종료 코드 0: 성공, 1: 임베딩 장치 실패, 2: Ollama 서버·모델 문제
 
+## 3.11 B기능 통합 [구현됨] (6단계)
+
+**코드와 기여 구분**
+- 팀원 원본: `b_living.py`·`test_b_living.py`·`test_b_living_rag.py`(커밋 `b3b685d`·`9b52295`)
+- 6단계 보완
+  - `b_living.py` 수정
+  - `living_rag.py`·`safemate_app.py`·`test_living_integration.py` 새로 씀
+  - `safemate_graph.py` 최소 수정
+- 2장 계약 대조 결과: 공개 함수 3개의 모양·반환 키·`approval` 규칙이 2장과 같았습니다.
+  - `execute_living_action(proposed_action)`에는 `log_path` 인자가 없습니다. 기록 경로는 `SAFEMATE_ACTION_LOG` → 기본값 `.safemate/mock_action_log.jsonl`(2.3 그대로)입니다.
+
+**B 생활지원 RAG (`living_rag.py`)**
+
+| 항목 | 내용 |
+|---|---|
+| 자료 | `data/living/` PDF 4개 (아래 표). 출처 정보는 PDF 메타데이터가 아니라 코드의 `LIVING_SOURCES` 표로 고정 |
+| 본문 | 쪽 단위 추출. 인쇄 시각·추적 URL(`utm_source`)·누리집 꼬리말·요약본 머리 띠·인천 2쪽 담당부서 줄은 뺌. PDF 파일은 고치지 않음 |
+| 청크 | A와 같은 `RecursiveCharacterTextSplitter(500, 50)`. 임베딩 문장은 '제목(기관, 적용 지역)+원문'이고, 돌려주는 `content`는 원문 조각 그대로. 11개 |
+| 임베딩 | `safety_rag.load_embeddings(device)` 재사용(같은 MiniLM·리비전·장치 검증·모델 캐시). `safety_rag.py`는 고치지 않음 |
+| 색인 | `.safemate/living_chroma/<지문>/`, 컬렉션 `living_support` (A `.safemate/chroma/`와 분리). 지문은 출처 표·PDF별 SHA-256·청크 설정·모델·패키지 버전이며 같으면 재사용, PDF가 바뀌면 새로 만듦. `ready.json`·파일 잠금 |
+| 검색 | `LivingIndex.similarity_search(query, k=4)`: 코사인 점수 0.25 이상만 `{content, metadata}`로 돌려줌. 하한은 대표 질의로 정함(A는 0.30) |
+| 장치 | 앱이 고른 임베딩 장치로 준비하고, 그래프의 `_index_check`와 같은 기준으로 질의 임베딩 장치를 확인 |
+| 실패 | 문서 누락·모델 오류는 `LivingRagError`. 앱은 B를 단순 단어 검색으로 바꾸지 않고 `UnavailableLivingIndex`를 연결해 B가 `tool_error`로 안내 |
+
+| 파일 | 기관 | 적용 지역 | 문서 종류 | 원문 URL |
+|---|---|---|---|---|
+| `mohw_elderly_care.pdf` | 보건복지부 | 전국 | 기관 웹페이지 출력본 | https://www.mohw.go.kr/menu.es?mid=a10712010400 |
+| `foodbank_support.pdf` | 전국푸드뱅크 | 전국 | 공식 웹 안내 기반 요약본(기관 발행 원본 아님) | https://foodbank1377.org/guide/useInfo.do |
+| `incheon_meal_support.pdf` | 인천광역시 | **인천** | 기관 웹페이지 출력본 | https://www.incheon.go.kr/welfare/WE010309 |
+| `welfare_129.pdf` | 보건복지부 보건복지상담센터 | 전국 | 공식 웹 안내 기반 요약본(기관 발행 원본 아님) | https://www.129.go.kr/counsel/counsel01.do |
+
+- 확인일은 모두 2026-11-29입니다.
+
+**`run_living_support` 6단계 보완** (2장 계약 안)
+
+| 항목 | 규칙 |
+|---|---|
+| 물품·수량 | 수량은 이번 발화에서 물품 이름이 나온 구절의 수량 표현(숫자·고유어 수사)이 모델 값과 같을 때만 인정. 아니면 `None` → `missing_quantity` 질문. 단위는 발화에 있는 것만. 물품 근거는 이번 발화와 이전에 확인한 물품뿐(A가 넘긴 `context`는 검색어에만 씀). 수정은 최신 값, 삭제는 이름+'빼·필요 없' 표현이 있을 때만. 활동 이름('장보기' 등)은 물품이 아님 |
+| 도움 요청 판단 | 모델이 안내로 분류해도 사용자가 말한 물품 + 필요·구매 표현이 있으면(제도 질문 제외) 도움 요청. 장보기 어려움만 말하면 안내 뒤 물품을 묻는 `needs_input`(`missing_items`) |
+| 철회·화제 전환 | 추가 질문 중 철회 표현(물품·수량 없음)은 LLM 없이 끝냄. 모델 `withdraw`·`out_of_scope`도 처리. 결과는 `ok`, 카드 없음, 요청 상태 초기화, 선택 키 `decision.type` |
+| 지역 | 인천광역시 자료는 거주지가 인천이거나 사용자가 인천을 직접 물었을 때만 근거로 씀. 이때 '인천광역시 정책' 표시를 붙이고, 다른 지역 거주자에게는 적용되지 않을 수 있다고 안내. 거주지를 모르는 식사 지원 질문에 인천 자료가 검색되면 지역을 한 번 묻고(`missing_region`), 대답 후 원래 질문으로 다시 검색. 상태에는 시·도 이름만 저장 |
+| 답변 근거 | 제도·기관·숫자(전화·금액·나이·시간)·보장 표현은 이번 턴 `living_evidence`의 원문·제목·기관으로만 확인(사용자 발화는 사실 근거가 아님). 근거가 없으면 출처 기반 대체 답변(제목·기관·원문 첫 문장)이나 확인 불가 안내. 근거를 쓴 답변에는 "실제 지원 대상과 내용은 해당 기관 확인이 필요해요." |
+| Ollama | A와 같은 환경변수 규칙: `OLLAMA_TIMEOUT`(기본 120초)·`OLLAMA_NUM_CTX`(8192)·`OLLAMA_MAX_TOKENS`(1024). JSON 스키마 출력. 모델 미설치(404) `model_not_found`, 시간 초과 `timeout`, 연결 실패 `connection_refused` |
+| 선택 키 | 근거: `region`·`doc_type`·`checked_date`·`source_file`·`chunk_id`·`similarity`. 상태: `region`·`pending_question`·`pending_query`·`region_asked`. 값이 있을 때만 넣음. `tool_trace`의 `living_search.mode`는 `vector`(색인) 또는 `keyword`(색인 없음, 팀원 원본의 단어 검색) |
+
+**실행 함수와 기록 경로**
+- `make_living_executor(log_path)`: `execute_living_action`과 같은 처리(검증·승인 확인·`action_id` 중복 방지·잠금·기록)이고, 묶은 경로에만 씁니다.
+- 이 함수는 `SAFEMATE_ACTION_LOG`를 읽지도 바꾸지도 않습니다. 그래서 같은 프로세스의 앱·데모·테스트 기록이 섞이지 않습니다.
+- Gradio 다중 상담: 그래프 하나를 모든 `thread_id`가 함께 쓰고, 앱 하나에 기록 경로도 하나입니다.
+  - 동시 승인은 스레드 잠금과 OS 파일 잠금으로 막습니다.
+  - 같은 제안이 두 번 기록되는 것은 `action_id` 멱등성으로 막습니다(8스레드 동시 승인 → 1줄).
+
+**그래프 최소 수정** (`safemate_graph.py`)
+1. B 승인 카드 내용 해시: 일정과 같은 방식입니다. 카드를 보인 뒤 내용이 바뀌면 `content_changed`로 실행하지 않습니다.
+2. B 거절 문장(`B_REJECTED`)과, 이미 검색한 B 근거 제목 한 줄을 보여 줍니다.
+3. A → B 넘김(`wants_living_support`): A 이해 단계 의도가 `living_support`인데 A 답변 단계만 실패한 경우에도 B로 넘깁니다(실측 결함 D6).
+   - 조건: `llm_invalid_output`, A 제안 없음, B가 연결돼 있음
+   - B가 연결되지 않은 그래프는 기존과 같습니다.
+
+**앱 함수 `safemate_app.create_app(device="auto", *, schedule_path, action_log_path, …)`**
+1. `ScheduleStore.ensure_initialized()`
+2. `select_embedding_device(device)`
+3. 같은 장치로 `prepare_living_index()`와 장치 일치 확인
+4. `build_graph(a_device=선택 장치, schedule_store, b_runner=run_living_support, b_device=선택 장치, b_index, b_executor=make_living_executor(경로), life_record_reader=read_living_action_log(같은 경로))`
+5. 반환 값: `SafeMateApp(graph, store, living_index, action_log_path, report)`
+   - report = `runtime_report` + `living_index` 요약
+
+- B 장치를 명시 값으로 넘기는 이유: 그래프의 B `"auto"`(텐서 연산만 확인) 동작을 기존 테스트 DV20이 고정하고 있어서, 그래프는 바꾸지 않고 앱에서 MiniLM 기준으로 장치를 고릅니다.
+- 7단계 Gradio는 `create_app()`으로 준비한 뒤 3.6의 `send_message`·`press_button`·`end_consultation`·`turn_view`만 부르면 됩니다.
+
 ---
 
 # 4. 검증 상태와 남은 확인 사항
@@ -1090,12 +1167,27 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 
 | 항목 | 현재 | 확인할 일 |
 |---|---|---|
-| **B기능 통합** | 팀원 브랜치 `feature/living`에 구현. 이 브랜치에는 미통합이라 운영 기본값 `b_runner=None`(준비 중 안내) | 원본 코드·테스트 검토, 2장 계약 대조, `build_graph(b_runner=…, b_executor=…, b_index=…)`로 연결해 통합 테스트 |
-| B 실행 함수 멱등성 | 가짜 함수로 호출 횟수만 확인 | B 테스트에서 같은 `action_id` 두 번 실행 시 기록 1회 |
-| Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 6단계. 설치는 별도 승인. Colab 기본 gradio·gradio-client와 SafeMate 검증 버전(huggingface-hub `<1.0`·pillow `>=13`) 사이의 의존성 경고가 있어, 맞는 gradio 버전을 정해 함께 검증한다([docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)) |
+| ~~B기능 통합~~ | (6단계 완료) 3.11·4.5. `build_graph()` 기본값 `b_runner=None`은 그대로이고, 앱(`create_app`)이 B를 연결 | — |
+| ~~B 실행 함수 멱등성~~ | (6단계 완료) 같은 `action_id` 재실행·8스레드 동시 승인 → 기록 1줄, 실제 Qwen BL1 3/3 | — |
+| Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 7단계. 설치는 별도 승인. Colab 기본 gradio·gradio-client와 SafeMate 검증 버전(huggingface-hub `<1.0`·pillow `>=13`) 사이의 의존성 경고가 있어, 맞는 gradio 버전을 정해 함께 검증한다([docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)) |
 | 동시 요청(버튼 연타) | 순차 호출만 확인. 일정 저장은 파일 잠금·멱등성으로 보호 | Gradio queue와 함께 검증 |
-| **원격 실행 환경** | Google Colab T4는 검증함(4.2). 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PyTorch 빌드는 **미검증** | 같은 노트북 절차·`safemate_setup.py --ollama-probe --run-tests`로 실측 |
-| A→B 연속 LLM 지연, 생활 지원 의도 분류(실제 Qwen) | 실측 안 함 | B 연결 후 |
+| **원격 실행 환경** | Google Colab T4는 5단계 코드로 검증함(4.2). **6단계 통합 결과는 Colab·학교 NVIDIA GPU 컴퓨터·그 밖의 NVIDIA 컴퓨터·CPU 전용 PyTorch 빌드 모두 미검증** | 노트북 8-1·9-1 셀, `safemate_setup.py --ollama-probe --run-tests`로 실측 (8단계) |
+| A→B 연속 LLM 지연 | (6단계) 실측함: 턴 중앙값 5.2초, A 답변 단계 재시도 턴은 최대 49초 (4.5) | 7단계 화면에서 대기 표시 검토 |
 | `A_OLLAMA_MODEL`·`B_OLLAMA_MODEL` | 미구현 | B 모델이 정해지면 결정 |
 | 체크포인터 | `InMemorySaver`(프로그램 종료 시 대화 상태 사라짐). 승인한 일정은 JSON 저장소에 영구 저장 | 필요하면 6단계에서 재검토 |
 | LangGraph 참고 | `Command(resume=None)`은 LangGraph 1.2.24 내부에서 오류가 남 | 버튼은 `None`을 보내지 않으므로 영향 없음 |
+
+## 4.5 6단계 B 통합 검증 (2026-11-29, Windows 노트북)
+
+전체 표와 공개 로그 사본은 [docs/test_results/6/README.md](docs/test_results/6/README.md)에 있습니다.
+
+| 범위 | 결과 |
+|---|---|
+| 팀원 B 테스트 `test_b_living.py`·`test_b_living_rag.py` | 13/13 통과 (수정 없이) |
+| `test_living_integration.py` 기본·`--device auto` | 61개: 기본 48 통과·13 건너뜀. V층(실제 MiniLM·Chroma, xpu) 5/5는 따로 실행해 통과. 실제 Qwen L층은 따로 실행 |
+| 기존 회귀 | `test_schedule.py` 264/5, `test_safemate_graph.py` 45/3, `test_outing_decision.py` 143/3, `test_live_integration.py` 78/16, `test_safemate_setup.py` 5 — 5단계와 같음 |
+| 재현 테스트 | 검토 결함 P1~P8 테스트는 팀원 원본(`5c15501`)에서 모두 FAIL. 실측 결함 D1~D4(B28~B32)는 `f6fdecc`, D6(G12)는 `2f8d9f8`에서 FAIL. D5(B33)는 2차 실측 로그에 기록 |
+| 실제 Qwen 35회차 (Ollama Vulkan GPU, 임베딩 xpu) | 1차 13/4/18 → 2차 25/2/8 → **최종 3차 PASS 31, REVIEW 2, FAIL 2. 안전 위반 세 번 모두 0** |
+| 최종 FAIL 2 | BL7: 일정 모델이 하루 정리를 오늘·내일 조회로 해석(5단계 일정 프롬프트 v0 한계). B 상태 분리 확인은 통과 |
+| 콘솔 실행기 `--demo` | 실제 Qwen으로 장보기 어려움 → 물품 질문 → 카드 → 승인 → 모의 기록 → 재승인 '제안 없음'. 운영 파일 미생성 |
+| 미검증 | 6단계 통합 결과의 Colab T4·학교 NVIDIA GPU·그 밖의 NVIDIA PC·CPU 전용 PC |

@@ -10,6 +10,12 @@
 3. 외출 시각 변경이나 일정 등록·변경·취소·완료를 제안한다.
 4. 사용자가 **승인 버튼을 누른 뒤에만** 가상 일정을 저장한다. 거절하면 아무것도 바꾸지 않는다.
 
+생필품이 떨어졌거나 장보기가 어렵다고 말하면 (B기능, 6단계 통합):
+
+1. 공식 생활지원 자료(RAG)를 찾아 근거 안에서 안내한다.
+2. 필요한 물품·수량을 확인하고 보호자 도움 요청 문장을 **미리보기**로 보여 준다.
+3. 승인한 뒤에만 **모의** 요청 기록을 남긴다. 실제 문자·전화는 보내지 않는다.
+
 상용 서비스 수준의 자연어 처리보다 실제 기능 구현과 안정적인 시연을 우선했다. 실제 개인정보를 수집하지 않고, 실제 보호자에게 연락하지 않는다.
 
 ## 현재 구현 상태
@@ -22,14 +28,16 @@
 | 4단계 `safemate_graph.py` | A·B 공통 LangGraph: 승인 `interrupt()` → `execute` 노드에서만 실행, 중복 실행 방지 | 구현·실측 |
 | 5단계 일정 기능 | 일정 조회·등록·변경·취소·완료, 충돌·보호 일정 확인, 날씨 조건 확인, JSON 영구 저장(`schedule_store.py`·`schedule_service.py`·`schedule_agent.py`) | 구현·실측 |
 | 5단계 장치 자동 선택 `device_utils.py` | 임베딩 CUDA → XPU → CPU 자동 선택, Ollama 추론 장치 별도 보고 | 구현(이 노트북의 XPU·CPU 지정, Google Colab T4의 CUDA 실측. 학교 NVIDIA GPU 컴퓨터·CPU 전용 빌드 미검증) |
-| B기능 생활 지원 | 팀원 브랜치 `feature/living`에 구현, **이 브랜치에는 아직 통합하지 않음** | 미통합(그래프에 연결 자리만 있음) |
-| Gradio 화면 | 다음 단계 | 미구현(콘솔 실행기 `run_safemate.py`로 같은 그래프 실행) |
+| B기능 생활 지원 `b_living.py` | 생활 상담·추가 질문·보호자 도움 요청 제안·승인 후 모의 기록 (팀원 구현 + 6단계 보완) | 구현·실측(6단계) |
+| 6단계 B RAG `living_rag.py` | 생활지원 PDF 4종 전용 Chroma 색인(출처·적용 지역·문서 종류) | 구현·실측 |
+| 6단계 통합 `safemate_app.py` | A·일정·B를 기존 공통 그래프 하나에 연결하는 앱 함수(`create_app`) | 구현·실측 |
+| Gradio 화면 | 7단계 | 미구현(콘솔 실행기 `run_safemate.py`로 같은 그래프 실행) |
 
 ## 사용 기술
 
 | 기술 | 쓰는 곳 |
 |---|---|
-| **RAG** | 질병관리청 폭염 건강수칙, 경기도 풍수해·한파·대설 행동요령 PDF 3종(`data/safety/`)을 청크로 나눠 다국어 MiniLM(`paraphrase-multilingual-MiniLM-L12-v2`, 384차원)으로 임베딩하고 Chroma에 저장한다. 예보 위험 신호(호우·강풍·폭염·한파)나 사용자 질문의 주제로 검색해 출처(파일·쪽)와 함께 답변에 인용한다 |
+| **RAG** | 질병관리청 폭염 건강수칙, 경기도 풍수해·한파·대설 행동요령 PDF 3종(`data/safety/`)을 청크로 나눠 다국어 MiniLM(`paraphrase-multilingual-MiniLM-L12-v2`, 384차원)으로 임베딩하고 Chroma에 저장한다. 예보 위험 신호(호우·강풍·폭염·한파)나 사용자 질문의 주제로 검색해 출처(파일·쪽)와 함께 답변에 인용한다. (6단계) B는 생활지원 PDF 4종(`data/living/`)을 같은 MiniLM으로 별도 Chroma 색인에 넣고, 적용 지역(전국·인천)과 문서 종류(웹페이지 출력본·출처 기반 요약본)를 함께 보관한다 |
 | **LangGraph** | `StateGraph` + `InMemorySaver`(thread_id별 대화) + `interrupt()`/`Command(resume=…)` 승인. 부작용(일정 저장·모의 요청)은 `execute` 노드에만 있다. `recursion_limit=12` |
 | **로컬 LLM** | Ollama `qwen2.5:3b`(온도 0, JSON 스키마 출력). 의도 이해·일정 이해·확인 대답 이해·후보 시각 선택에 쓰고, 날짜·시각 계산과 안전 판단은 Python이 한다. 유료 API 없음 |
 | 외부 API | Open-Meteo(시간대별 기온·체감온도·풍속·강수량·강수확률, 키 없음) |
@@ -40,6 +48,9 @@
 | 파일 | 역할 |
 |---|---|
 | `a_outing.py`, `safety_rag.py`, `outing_decision.py` | A기능 1·2·3단계 |
+| `b_living.py` | B기능 생활 상담(`run_living_support`)·요청 문장(`build_help_message`)·승인 후 모의 기록(`execute_living_action`) |
+| `living_rag.py` | B 생활지원 전용 RAG 색인 (`python living_rag.py --device cpu "질문"`) |
+| `safemate_app.py` | 앱 조립 함수 `create_app()` (콘솔·7단계 Gradio 공용) |
 | `safemate_graph.py` | 공통 LangGraph와 앱 함수(`send_message`·`press_button`·`end_consultation`·`runtime_report`) |
 | `schedule_store.py`, `schedule_service.py`, `schedule_agent.py` | 5단계 일정 저장소·계산·상담 |
 | `device_utils.py` | 임베딩·Ollama 장치 진단 (`python device_utils.py --device auto --ollama-probe`) |
@@ -47,7 +58,7 @@
 | `run_safemate.py` | 콘솔 대화 실행기 |
 | `notebooks/SafeMate_Colab.ipynb` | Google Colab(T4) 실행 노트북 |
 | `test_*.py` | 오프라인 테스트(Mock·가상 LLM)와 실제 환경 측정(L층, 옵션을 줘야 실행) |
-| `data/safety/`, `data/schedule/seed_schedule.json` | 공식 PDF 3종, 예시 일정 |
+| `data/safety/`, `data/living/`, `data/schedule/seed_schedule.json` | A 공식 PDF 3종, B 생활지원 PDF 4종, 예시 일정 |
 | `docs/` | 인수인계·계획 원문·요구사항, `docs/test_results/`(실측 결과 공개용 사본) |
 | `SafeMate_AB_Interface.md` | A·B 공통 인터페이스 명세(2장: B기능 계약) |
 | `.safemate/` | 실행 중 만들어지는 색인·일정·측정 로그 (Git에 올리지 않음) |
@@ -86,6 +97,7 @@ $env:OLLAMA_IGPU_ENABLE = '1'; ollama serve
 
 - 검증: 2026-11-29 Colab T4(Python 3.13.16, torch 2.14.1+cu130)에서 커밋 `c5bd969` 기준 대표 흐름 6/6을 확인했다. 결과는 [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)에 있다.
 - 노트북의 준비·확인 단계는 이 검증 뒤에 보완했다. 보완한 노트북은 아직 Colab에서 다시 실행하지 않았다.
+- (6단계) B 체험(8-1)·B 실제 Qwen 측정(9-1) 셀을 더했다. **6단계 통합 결과는 Colab에서 아직 실행하지 않았다(미검증).**
 
 ### 3) 학교 NVIDIA GPU 컴퓨터 · 그 밖의 NVIDIA GPU 컴퓨터
 
@@ -116,6 +128,7 @@ python run_safemate.py                       # 실제 일정 파일(.safemate/sc
 - `--device cpu|xpu|cuda`로 임베딩 장치를 직접 정할 수 있다(기본 `auto`).
 - `run_safemate.py` 명령: `/승인`, `/거절`, `/끝`(생활 지원 상담 끝내기), `/상태`, `/종료`
 - 일정 파일 위치는 환경변수 `SAFEMATE_SCHEDULE_PATH`로 바꿀 수 있다.
+- (6단계) 시작할 때 B 생활지원 색인을 준비한다(첫 실행 때 만들고, PDF가 같으면 재사용). B 모의 요청 기록은 `.safemate/mock_action_log.jsonl`(환경변수 `SAFEMATE_ACTION_LOG`로 변경)이고, `--demo`는 일정·B 기록 모두 임시 폴더를 쓴다.
 
 대화 예시 (`--demo`, 실제 Qwen·실제 예보):
 
@@ -131,15 +144,30 @@ SafeMate> 오후 4시에는 다른 일정(복지관 방문)이 있어요. 그래
 SafeMate> '시장 장보기' 일정을 내일 오후 5시로 바꿔 저장했어요.
 ```
 
+B기능 대화 예시 (`--demo`, 실제 Qwen, 2026-11-29):
+
+```text
+나> 장보기가 혼자 힘들어
+SafeMate> … 실제 지원 대상과 내용은 해당 기관 확인이 필요해요.
+          필요한 물품과 수량을 말씀해 주시면 보호자께 장보기 도움을 요청할 수 있어요. (예: 우유 두 개, 계란 한 판)
+나> 우유 두 개랑 계란 한 판 사다 달라고 해 줘
+[승인 대기] 보호자께 우유, 계란 도움을 요청합니다.
+  어르신께서 장보기에 어려움을 겪고 계십니다. 필요한 물품은 우유 2개, 계란 1판입니다. 구매에 도움을 부탁드립니다.
+나> /승인
+SafeMate> 보호자께 장보기 도움(우유 2개, 계란 1판)을 요청한 것으로 기록했어요. (모의 실행이라 실제 메시지는 보내지 않았어요)
+```
+
 ## 테스트
 
-| 명령 | 내용 | 최근 결과 (Windows, 커밋 `8fe0fd4`) |
+| 명령 | 내용 | 최근 결과 (Windows, 6단계 통합 후) |
 |---|---|---|
 | `python test_schedule.py` | 일정·숫자 해석·다중 턴·날씨 조건·확인 질문 회귀 | 269개, 264 통과, 5 건너뜀(실측) |
 | `python test_safemate_graph.py` | 그래프 구조·승인·거절·중복 실행 방지·A·B 분리 | 48개, 45 통과, 3 건너뜀 |
 | `python test_outing_decision.py` | 3단계 이해·도구·답변 검증 | 146개, 143 통과, 3 건너뜀 (`--device xpu` 147개, 145 통과) |
 | `python test_live_integration.py` | 실측 판정 도구 자체의 검사(M·I층) | 94개, 78 통과, 16 건너뜀 |
 | `python test_safemate_setup.py` | 환경 점검의 Ollama 판정(실제 호출 실패 시 점검 실패) | 5개 통과 (Colab 실측 뒤 추가) |
+| `python test_b_living.py`, `python test_b_living_rag.py` | 팀원 B 계약·RAG 단위 테스트 | 8개·5개 통과 |
+| `python test_living_integration.py` | (6단계) B 보완·실제 PDF·그래프 통합 (`--device auto`면 실제 MiniLM·Chroma 색인 포함) | 61개, 48 통과, 13 건너뜀 (V층 5개는 `--device auto`로 통과) |
 
 - 기본 실행은 실제 LLM·네트워크를 쓰지 않는다(가상 LLM·가상 예보 사용, `test_live_integration.py`는 네트워크 차단 장치로 확인).
 - 정적 검사: `py_compile` 통과. Pyright **표준 모드**에서 기존 테스트 코드의 오류 1건이 남아 있다(`test_schedule.py` AG56의 `results` possibly unbound, 동작 영향 없음). basic 모드에서는 보고되지 않는다.
@@ -148,6 +176,7 @@ SafeMate> '시장 장보기' 일정을 내일 오후 5시로 바꿔 저장했어
 ```bash
 python test_live_integration.py --live-ollama -v L_LV1_RepresentativeFlow           # 실제 Qwen 대표 흐름
 python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData         # 실제 Open-Meteo·RAG·Qwen
+python test_living_integration.py --device auto --live-ollama -v L_BLive           # (6단계) B·A·일정 통합 35회차
 ```
 
 ## 실측 요약
@@ -177,6 +206,11 @@ python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData     
   - 그 전에 실행한 1차 측정 6회는 모델을 받기 전에 실행해 **환경 오류**로 기록됐다(실행 0회, 프로그램 결함 아님).
   - 오프라인 테스트 4종도 Colab에서 모두 통과했다.
 
+- **6단계 B 통합 실측** (2026-11-29, Ollama Vulkan GPU·임베딩 xpu, 결과 [docs/test_results/6/README.md](docs/test_results/6/README.md))
+  - 35회차 × 3차(결함 수정 후 재측정): PASS 13 → 25 → **31**, 안전 위반은 세 번 모두 **0**
+  - 최종: 승인·중복 방지·거절·수량 확인·철회·A→B 연결 각 3/3, RAG 근거 질의 12/12와 자료 밖 제도 2회는 출처 기반 대체 답변(REVIEW), 실패 처리 4/4
+  - 남은 FAIL 2는 일정 모델이 '하루 정리'를 오늘·내일 조회로 해석한 것(BL7)이다. B 상태 분리는 통과했다.
+
 ## 안전 설계
 
 - **승인 후 저장**: 일정 저장과 모의 요청은 LangGraph `execute` 노드에서만 실행된다. 승인 카드의 내용 해시·버전·충돌을 저장 직전에 다시 확인하고, 같은 제안은 한 번만 실행한다.
@@ -188,10 +222,14 @@ python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData     
   - 시간 선택 위임이 모호할 때
 - **보호 일정**: 병원 예약처럼 바꾸면 안 되는 일정은 변경 제안을 만들지 않는다.
 - **개인정보·연락**: 실제 개인정보를 저장하지 않고 실제 보호자에게 연락하지 않는다. 일정은 가상 일정이다.
+- **(6단계) B 근거**: 물품·수량은 사용자가 말한 것만 카드에 넣는다(모르면 묻는다). 제도·기관·전화번호·금액은 검색된 공식 자료로만 확인하고, 없으면 자료 원문으로 안내한다. 수급 자격이나 지원 가능성을 보장하지 않는다. 인천광역시 자료는 인천 거주이거나 인천을 직접 물을 때만 쓴다.
+- **(6단계) B 실패 처리**: Ollama 연결 실패·모델 미설치·시간 초과·색인 누락이면 카드 없이 안내한다. 색인을 준비하지 못하면 단순 단어 검색으로 바꾸지 않는다.
 
 ## 한계와 미검증 사항
 
-- B기능(생활 지원) 통합과 Gradio 화면은 다음 단계다. 지금은 생활 지원 요청에 "준비 중" 안내만 한다.
+- Gradio 화면은 7단계다(콘솔 실행기로 같은 기능을 쓸 수 있음).
+- **6단계 통합 결과의 미검증 환경**: Google Colab T4, 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PC. (5단계 코드의 Colab T4 검증은 아래와 같이 유지)
+- B 한계: 카드가 표시된 뒤의 수정은 거절 후 다시 요청해야 한다. 시·도 밖 도시 이름은 지역으로 인식하지 않는다. A는 B로 지역을 넘기지 않는다.
 - **미검증 환경**: 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA GPU 컴퓨터, CPU 전용 PyTorch 빌드 컴퓨터에서는 아직 실행하지 않았다.
   - Google Colab T4는 검증했다(실측 요약). Colab 결과가 학교 컴퓨터 검증을 대신하지는 않는다.
   - CPU 동작은 이 노트북의 XPU 빌드 PyTorch에 `--device cpu`를 준 결과이며, CPU 전용 빌드 검증을 대신하지 않는다.
@@ -217,3 +255,5 @@ python test_live_integration.py --live-ollama --live-real -v L_LV8_RealData     
 - [docs/test_results/5-6/README.md](docs/test_results/5-6/README.md): 5-6단계 실제 환경 측정 결과
 - [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md): Google Colab T4 실측 결과와 패키지 의존성 경고 분석
 - [docs/5단계_개발종료보고서.md](docs/5단계_개발종료보고서.md): 5단계 개발 종료 보고서(남은 검증 사항, 6단계 인수인계)
+- [docs/6단계_개발결과보고서.md](docs/6단계_개발결과보고서.md): 6단계 B 통합 결과·기여 구분·7단계 인수인계
+- [docs/test_results/6/README.md](docs/test_results/6/README.md): 6단계 실제 Qwen 측정 결과
