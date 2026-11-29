@@ -227,6 +227,7 @@ __marimo__/
 
 # Python 가상환경
 .venv-xpu/
+.venv-ui/
 
 # RAG 자동 생성 벡터 DB
 .safemate/
