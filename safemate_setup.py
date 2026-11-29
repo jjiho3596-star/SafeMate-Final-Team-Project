@@ -37,7 +37,7 @@ REQUIREMENTS = ROOT / "requirements.txt"
 REPORT_PATH = ROOT / ".safemate" / "setup_report.json"
 MIN_PYTHON = (3, 11)            # 학교 GPU 컴퓨터 강의 커널(3.11)까지 지원 (프로젝트 설정)
 OFFLINE_TESTS = ("test_schedule.py", "test_safemate_graph.py", "test_outing_decision.py", "test_live_integration.py",
-                 "test_safemate_setup.py")
+                 "test_safemate_setup.py", "test_b_living.py", "test_b_living_rag.py", "test_living_integration.py")  # (6단계) B 3종 추가
 TEST_TIMEOUT = 1200             # 테스트 파일 하나의 시간 상한(초, 프로젝트 설정)
 OK, WARN, FAIL, SKIP = "통과", "주의", "실패", "건너뜀"
 
@@ -169,7 +169,7 @@ def check_ollama(probe: bool, embedding_device: str | None) -> dict[str, Any]:
 # %% 4. 공식 PDF RAG 색인 준비
 # 핵심 요약: safety_rag.prepare_safety_index()로 선택 장치에서 색인을 만들거나 재사용하고, 공식 PDF가 승인본과 같은지 확인한다.
 def check_rag(device: str | None) -> dict[str, Any]:
-    """색인 준비 결과 (장치를 고르지 못했으면 건너뜀)"""
+    """색인 준비 결과 (장치를 고르지 못했으면 건너뜀). (6단계) A 안전수칙 색인과 B 생활지원 색인을 함께 점검한다."""
     if device is None:
         return item("RAG 색인", SKIP, "임베딩 장치가 없어 색인을 준비하지 않음")
     import safety_rag
@@ -181,10 +181,29 @@ def check_rag(device: str | None) -> dict[str, Any]:
         return item("RAG 색인", FAIL, f"패키지를 확인해 주세요: {error}")
     matches = {name: safety_rag.matches_approved_pdf(safety_rag.DATA_DIR / name) for name in safety_rag.SOURCES}
     status = OK if all(matches.values()) and index.chunks > 0 else FAIL
-    return item("RAG 색인", status, f"청크 {index.chunks}개, {'재사용' if index.reused else '새로 만듦'}, 장치 {index.device.get('embedding')}"
-                + ("" if all(matches.values()) else f", 승인본과 다른 PDF {[n for n, ok in matches.items() if not ok]}"),
-                approved_pdf_matches=matches)
+    message = (f"청크 {index.chunks}개, {'재사용' if index.reused else '새로 만듦'}, 장치 {index.device.get('embedding')}"
+               + ("" if all(matches.values()) else f", 승인본과 다른 PDF {[n for n, ok in matches.items() if not ok]}"))
+    # (6단계) B 생활지원 색인: PDF가 바뀌었으면 새로 만들고(경고), 없거나 실패하면 필수 항목 실패로 본다.
+    living = check_living_rag(device)
+    if living["status"] != OK:
+        status = FAIL
+    return item("RAG 색인", status, f"A {message} / B {living['message']}", approved_pdf_matches=matches,
+                living=living)
 
+
+def check_living_rag(device: str) -> dict[str, Any]:
+    """B 생활지원 색인 준비 결과와 PDF 판본 확인 (기록한 판본과 다르면 경고만, 색인은 새 지문으로 다시 만듦)"""
+    import living_rag
+    try:
+        index = living_rag.prepare_living_index(device)
+    except living_rag.LivingRagError as error:
+        return {"status": FAIL, "message": f"{error.status}: {error}"}
+    pdfs = living_rag.pdf_status()
+    changed = [name for name, info in pdfs.items() if not info["matches_recorded"]]
+    return {"status": OK if index.chunks > 0 else FAIL,
+            "message": f"청크 {index.chunks}개, {'재사용' if index.reused else '새로 만듦'}, 장치 {index.device.get('embedding')}"
+                       + (f", 기록과 다른 PDF {changed}(새로 색인함)" if changed else ""),
+            "pdfs": pdfs}
 
 # %% 5. 오프라인 기본 테스트 (선택)
 # 핵심 요약: 실제 LLM·네트워크를 쓰지 않는 기본 테스트 4종을 같은 Python으로 실행하고 요약 줄만 모은다.
@@ -220,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="auto", help="임베딩 장치: auto(기본, CUDA → XPU → CPU), cuda, xpu, cpu")
     parser.add_argument("--ollama-probe", action="store_true", help="qwen2.5:3b 짧은 실제 호출 뒤 GPU 메모리 적재를 확인")
     parser.add_argument("--no-ollama", action="store_true", help="Ollama 확인을 건너뜀 (임베딩·RAG만 점검)")
-    parser.add_argument("--run-tests", action="store_true", help="오프라인 기본 테스트 4종 실행")
+    parser.add_argument("--run-tests", action="store_true", help="오프라인 기본 테스트 실행 (A·일정·그래프·환경 점검·B)")
     parser.add_argument("--offline", action="store_true", help="Hugging Face 내려받기 금지 (캐시된 임베딩 모델만 사용)")
     parser.add_argument("--json", action="store_true", help="전체 결과를 JSON으로 출력")
     args = parser.parse_args(argv)
