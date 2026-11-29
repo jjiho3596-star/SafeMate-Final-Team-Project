@@ -1,0 +1,6 @@
+# SafeMate 6단계 실제 Qwen 측정 로그 해시 목록 (SHA-256)
+# 원본 위치: .safemate/test_logs/ (Git 제외 폴더, 로컬 보존)
+# 원본 SHA-256 | 공개 사본 SHA-256 | 사본에서 가린 경로 수 | 파일 이름
+18fa6677840c7e61ef65aa26c32f74511d5fb7c4feb2d183fc0aabb07a8b8997 18fa6677840c7e61ef65aa26c32f74511d5fb7c4feb2d183fc0aabb07a8b8997 0 6_BL_20261129_151355_a4230a.jsonl
+caf6a25bf5e55e283538320311da59e8ca7ab429140f4ab203fd2d4ed35307fb caf6a25bf5e55e283538320311da59e8ca7ab429140f4ab203fd2d4ed35307fb 0 6_BL_20261129_152858_8c6eff.jsonl
+cbbeba57b1a251781c627ccc4da9f4ab6acafe0b43d60cd5f5a8ea090c8dc3ec cbbeba57b1a251781c627ccc4da9f4ab6acafe0b43d60cd5f5a8ea090c8dc3ec 0 6_BL_20261129_154603_989c16.jsonl
