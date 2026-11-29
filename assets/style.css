@@ -1,0 +1,404 @@
+/* SafeMate 7단계 PC 화면 스타일 (디자인 2차)
+   핵심 요약
+   - 디자인 값은 --sm-* 변수(원시값 → 의미 토큰 2단계)로만 관리한다.
+   - 글씨 크기 3단계는 문서 루트의 data-sm-size 속성 → --sm-scale 값으로 채팅·입력·메뉴·카드·패널 글자만 키운다.
+   - elem_id(#sm-*)와 Gradio 테마 CSS 변수를 우선 쓰고, Gradio 내부 구조에 기대는 규칙은 표시해 둔다(6.32.0에서 확인).
+   - 일반 PC 크기에서는 화면 전체가 아니라 대화 목록·오른쪽 패널·사이드바가 각자 스크롤된다.
+     좁은 창(200% 확대)·낮은 창에서는 고정 높이를 풀고 페이지 세로 스크롤을 허용한다.
+   - 그림자·그라데이션·장식을 쓰지 않는다. 아이콘은 작은 단색 선 아이콘(장식용, 글자와 함께)만 쓴다. 라이트 모드만 지원한다. */
+
+/* %% 1. 원시값 */
+:root {
+  --sm-color-beige-50: #FAF9F5;
+  --sm-color-beige-100: #F0EDE6;
+  --sm-color-beige-150: #EBE6DC;
+  --sm-color-white: #FFFFFF;
+  --sm-color-ink-900: #262420;
+  --sm-color-ink-600: #625E56;
+  --sm-color-stone-500: #8C8578;
+  --sm-color-stone-200: #DDD8CE;
+  --sm-color-clay-600: #92543C;
+  --sm-color-clay-700: #7A4430;
+  --sm-color-clay-50: #F6EEE9;
+  --sm-color-green-700: #35634D;
+  --sm-color-red-700: #B42318;
+  --sm-color-red-50: #FBEFEE;
+}
+
+/* %% 2. 의미 토큰 */
+:root {
+  --sm-bg: var(--sm-color-beige-50);
+  --sm-bg-sidebar: var(--sm-color-beige-100);
+  --sm-bg-user: var(--sm-color-beige-150);       /* 사용자 말풍선 */
+  --sm-bg-surface: var(--sm-color-white);
+  --sm-text: var(--sm-color-ink-900);
+  --sm-text-muted: var(--sm-color-ink-600);
+  --sm-border-decor: var(--sm-color-stone-200);   /* 장식용 구분선만 (대비 1.35) */
+  --sm-border-strong: var(--sm-color-stone-500);  /* 입력창·버튼 경계 (대비 3.13~3.66) */
+  --sm-accent: var(--sm-color-clay-600);
+  --sm-accent-hover: var(--sm-color-clay-700);
+  --sm-accent-bg: var(--sm-color-clay-50);
+  --sm-success: var(--sm-color-green-700);
+  --sm-error: var(--sm-color-red-700);
+  --sm-error-bg: var(--sm-color-red-50);
+  --sm-radius: 6px;
+  --sm-radius-sm: 4px;
+  --sm-space-1: 4px;
+  --sm-space-2: 8px;
+  --sm-space-3: 12px;
+  --sm-space-4: 16px;
+  --sm-space-5: 24px;
+  --sm-space-6: 32px;
+  --sm-control-h: 48px;
+  --sm-font: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  --sm-scale: 1;
+  --sm-sidebar-w: 240px;
+  --sm-panel-w: 340px;
+  --sm-read-w: 760px;
+  color-scheme: light;
+}
+
+/* %% 3. 글씨 크기 3단계 (화면 전체 확대와 구분) */
+html[data-sm-size="large"] { --sm-scale: 1.15; }
+html[data-sm-size="xlarge"] { --sm-scale: 1.3; }
+
+.gradio-container {
+  --chatbot-text-size: calc(17px * var(--sm-scale));
+  --input-text-size: calc(17px * var(--sm-scale));
+  --body-text-size: calc(16px * var(--sm-scale));
+  --text-md: calc(16px * var(--sm-scale));
+  --text-lg: calc(17px * var(--sm-scale));
+  --text-sm: calc(14px * var(--sm-scale));
+  --button-large-text-size: calc(16px * var(--sm-scale));
+  --button-medium-text-size: calc(16px * var(--sm-scale));
+  --button-small-text-size: calc(15px * var(--sm-scale));
+  font-family: var(--sm-font);
+  background: var(--sm-bg);
+  color: var(--sm-text);
+  line-height: 1.65;
+  max-width: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+html, body { margin: 0; background: var(--sm-bg); }
+/* Gradio 6.32.0의 바깥 틀(.main.fillable)이 위아래 16px 여백을 더해 화면 높이를 넘기므로 없앤다. */
+.gradio-container .main.fillable { padding: 0 !important; }
+
+/* %% 4. 전체 3영역 배치: 일반 PC 크기에서는 각 영역이 따로 스크롤 */
+#sm-app { gap: 0; flex-wrap: nowrap; align-items: stretch; height: 100vh; min-height: 0; }
+#sm-sidebar {
+  flex: 0 0 var(--sm-sidebar-w) !important; width: var(--sm-sidebar-w);
+  background: var(--sm-bg-sidebar); border-right: 1px solid var(--sm-border-decor);
+  padding: var(--sm-space-5) var(--sm-space-3) var(--sm-space-4); gap: 2px;
+  height: 100vh; overflow-y: auto; flex-wrap: nowrap;
+}
+#sm-main {
+  flex: 1 1 auto !important; min-width: 0 !important;
+  padding: var(--sm-space-3) var(--sm-space-5) var(--sm-space-3);
+  gap: var(--sm-space-2); height: 100vh; overflow-y: auto; flex-wrap: nowrap;   /* 대화 최소 높이를 지키지 못할 만큼 낮은 창에서만 스크롤 */
+}
+#sm-main > * { width: 100%; max-width: var(--sm-read-w); margin-left: auto !important; margin-right: auto !important; }
+#sm-panel {
+  flex: 0 0 var(--sm-panel-w) !important; width: var(--sm-panel-w);
+  background: var(--sm-bg-surface); border-left: 1px solid var(--sm-border-decor);
+  padding: var(--sm-space-4); gap: var(--sm-space-3); height: 100vh; overflow-y: auto; flex-wrap: nowrap;
+}
+@media (min-width: 900px) and (min-height: 500px) { html, body { overflow: hidden; } }
+
+/* %% 5. 사이드바: 서비스명 · 새 대화 · 메뉴(단색 아이콘) · 글씨 크기(세그먼트) */
+.sm-brand { padding: 0 var(--sm-space-2) var(--sm-space-4); }
+.sm-brand-name { font-size: 22px; font-weight: 600; color: var(--sm-text); letter-spacing: -0.01em; line-height: 1.3; }
+.sm-brand-sub { font-size: 13px; color: var(--sm-text-muted); margin-top: 2px; }
+.sm-side-label { font-size: 13px; color: var(--sm-text-muted); padding: var(--sm-space-4) var(--sm-space-2) var(--sm-space-1); }
+
+/* 메뉴 아이콘: 버튼 앞에 붙는 장식용 단색 마스크 (버튼 이름은 글자 그대로라 화면낭독기에 영향 없음) */
+.sm-nav::before, .sm-new::before {
+  content: ""; flex: 0 0 18px; width: 18px; height: 18px; margin-right: 10px;
+  background-color: currentColor;
+  -webkit-mask: var(--sm-icon) center / 18px 18px no-repeat; mask: var(--sm-icon) center / 18px 18px no-repeat;
+}
+#sm-nav-new { --sm-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M12 5v14M5 12h14'/></svg>"); }
+#sm-nav-chat { --sm-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'><path d='M4 5h16v11H10l-5 4v-4H4z'/></svg>"); }
+#sm-nav-schedule { --sm-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'><rect x='3.5' y='5' width='17' height='15.5' rx='2'/><path d='M3.5 10h17M8 3v4M16 3v4'/></svg>"); }
+#sm-nav-records { --sm-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M9 3.5h6v3H9z'/><path d='M7 5H5v15.5h14V5h-2'/><path d='M8.5 11.5h7M8.5 15.5h4.5'/></svg>"); }
+#sm-nav-guide { --sm-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'><circle cx='12' cy='12' r='8.5'/><path d='M12 11v5.5M12 7.6v.1'/></svg>"); }
+
+.sm-nav {
+  justify-content: flex-start !important; text-align: left !important;
+  background: transparent !important; border: none !important; box-shadow: none !important;
+  min-height: 44px; padding: 0 var(--sm-space-3) !important;
+  border-left: 3px solid transparent !important; border-radius: 0 var(--sm-radius) var(--sm-radius) 0 !important;
+  font-size: calc(16px * var(--sm-scale)) !important; font-weight: 400 !important; color: var(--sm-text) !important;
+}
+.sm-nav:hover { background: rgba(38, 36, 32, 0.05) !important; }
+.sm-nav-active {
+  border-left-color: var(--sm-accent) !important; font-weight: 600 !important;
+  background: rgba(146, 84, 60, 0.08) !important;
+}
+.sm-nav-active::before { background-color: var(--sm-accent); }
+.sm-new {
+  justify-content: flex-start !important; min-height: 44px; padding: 0 var(--sm-space-3) !important;
+  background: var(--sm-bg-surface) !important; border: 1px solid var(--sm-border-strong) !important;
+  border-radius: var(--sm-radius) !important; box-shadow: none !important;
+  font-size: calc(16px * var(--sm-scale)) !important; font-weight: 600 !important; color: var(--sm-text) !important;
+}
+.sm-new:hover { border-color: var(--sm-accent) !important; color: var(--sm-accent) !important; }
+
+/* 글씨 크기 세그먼트: Gradio Radio의 label·input 구조를 한 줄 버튼처럼 보이게 한다. 라디오 의미·키보드 조작은 그대로. */
+#sm-font { background: transparent !important; border: none !important; padding: 0 var(--sm-space-1) !important; }
+#sm-font .wrap { display: flex !important; flex-wrap: nowrap !important; gap: 0 !important;
+  border: 1px solid var(--sm-border-strong); border-radius: var(--sm-radius); overflow: hidden; background: var(--sm-bg-surface); }
+#sm-font label { flex: 1 1 0 !important; justify-content: center !important; margin: 0 !important; min-height: 40px;
+  padding: 0 var(--sm-space-1) !important; border: none !important; border-radius: 0 !important; box-shadow: none !important;
+  background: var(--sm-bg-surface) !important; font-size: 14px !important; white-space: nowrap; cursor: pointer; position: relative; }
+#sm-font label + label { border-left: 1px solid var(--sm-border-strong) !important; }
+#sm-font label input { position: absolute !important; opacity: 0 !important; width: 1px !important; height: 1px !important; margin: 0 !important; }
+#sm-font label:has(input:checked), #sm-font label.selected { background: var(--sm-accent-bg) !important; font-weight: 600 !important;
+  color: var(--sm-accent) !important; box-shadow: inset 0 -2px 0 var(--sm-accent) !important; }
+#sm-font label:has(input:focus-visible) { outline: 2px solid var(--sm-accent); outline-offset: -3px; }
+#sm-preview-pick { margin-top: var(--sm-space-5) !important; padding: 0 var(--sm-space-1) !important; }
+
+/* %% 6. 상태줄 (일반 사용자용 쉬운 상태) · 미리보기 표시 */
+#sm-status { flex: 0 0 auto; }
+.sm-status { display: flex; align-items: center; gap: var(--sm-space-2); font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); min-height: 28px; }
+.sm-status-mark { font-weight: 600; }
+.sm-status-ok .sm-status-mark { color: var(--sm-success); }
+.sm-status-partial { color: var(--sm-text); }
+.sm-status-partial .sm-status-mark { color: var(--sm-accent); }
+.sm-status-unavailable { color: var(--sm-error); background: var(--sm-error-bg); border: 1px solid var(--sm-error); border-radius: var(--sm-radius); padding: var(--sm-space-2) var(--sm-space-3); }
+.sm-status-preview { color: var(--sm-text); background: var(--sm-bg-sidebar); border: 1px dashed var(--sm-border-strong); border-radius: var(--sm-radius); padding: 6px var(--sm-space-3); }
+.sm-status-sample { margin-top: var(--sm-space-2); }
+.sm-status-sample::after { content: "예시"; margin-left: auto; font-size: 12px; color: var(--sm-text-muted); border: 1px solid var(--sm-border-decor); border-radius: var(--sm-radius-sm); padding: 0 6px; }
+
+/* %% 7. 첫 화면 */
+#sm-welcome { flex: 1 1 auto; justify-content: center; gap: 0; padding-bottom: var(--sm-space-5); overflow-y: auto; min-height: 0; }
+.sm-welcome-title { font-size: calc(28px * var(--sm-scale)); font-weight: 600; letter-spacing: -0.01em; margin: 0 0 var(--sm-space-2); color: var(--sm-text); line-height: 1.35; }
+.sm-welcome-text { font-size: calc(16px * var(--sm-scale)); color: var(--sm-text-muted); margin: 0 0 var(--sm-space-5); }
+.sm-suggest {
+  justify-content: space-between !important; text-align: left !important;
+  background: transparent !important; border: none !important; border-top: 1px solid var(--sm-border-decor) !important;
+  border-radius: 0 !important; box-shadow: none !important; min-height: 52px; padding: 0 var(--sm-space-2) !important;
+  font-weight: 400 !important; font-size: calc(17px * var(--sm-scale)) !important; color: var(--sm-text) !important;
+}
+#sm-suggest-4 { border-bottom: 1px solid var(--sm-border-decor) !important; }
+.sm-suggest::after { content: "›"; color: var(--sm-text-muted); font-size: 20px; }
+.sm-suggest:hover { background: rgba(38, 36, 32, 0.04) !important; }
+
+/* %% 8. 대화 목록: Gradio 기본 말풍선 틀을 지우고 SafeMate 틀(.sm-msg)만 보이게 한다.
+   (data-testid·.message-wrap 등은 Gradio 6.32.0 Chatbot 구조 — 버전 변경 시 화면 재확인) */
+#sm-chat { flex: 1 1 0; min-height: 120px; border: none !important; background: transparent !important;
+  --background-fill-secondary: transparent; }
+#sm-chat .icon-button-wrapper { display: none !important; }   /* 계약에 없는 '대화 지우기' 버튼 숨김 */
+#sm-chat.sm-chat-with-card { min-height: 40px; }   /* 카드가 떠 있으면 카드·버튼·입력창을 먼저 보이게 함 */
+#sm-chat .message-wrap { gap: var(--sm-space-5) !important; padding: var(--sm-space-2) 0 var(--sm-space-4) !important; }
+#sm-chat .message-row, #sm-chat .message { border: none !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
+#sm-chat [data-testid="user"], #sm-chat [data-testid="bot"] { border: none !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; max-width: 100% !important; width: 100% !important; }
+#sm-chat .avatar-container { display: none !important; }
+.sm-msg { line-height: 1.7; overflow-wrap: anywhere; white-space: pre-line; font-size: calc(17px * var(--sm-scale)); color: var(--sm-text); }
+.sm-msg-user { margin-left: auto; width: fit-content; max-width: 80%; background: var(--sm-bg-user); border-radius: var(--sm-radius); padding: var(--sm-space-2) var(--sm-space-4); }
+.sm-msg-decision { font-weight: 600; }
+.sm-msg-ai { padding: 0 var(--sm-space-1); }
+.sm-msg-who { font-size: calc(14px * var(--sm-scale)); font-weight: 600; color: var(--sm-accent); margin-bottom: 2px; white-space: normal; }
+.sm-msg-error .sm-msg-who { color: var(--sm-error); }
+.sm-msg-error .sm-msg-text { border-left: 3px solid var(--sm-error); padding-left: var(--sm-space-3); }
+.sm-msg-notice .sm-msg-who, .sm-msg-waiting .sm-msg-text { color: var(--sm-text-muted); }
+.sm-msg-ev { margin-top: var(--sm-space-2); font-size: calc(14px * var(--sm-scale)); color: var(--sm-accent); text-decoration: underline; text-underline-offset: 3px; white-space: normal; cursor: pointer; }
+#sm-chat-tools { flex: 0 0 auto; gap: var(--sm-space-2); justify-content: flex-start; flex-wrap: wrap; min-height: 0; }
+#sm-chat-tools button { min-height: 40px; }
+
+/* %% 9. 승인 카드 (입력창 바로 위, 대화 스크롤과 분리. 너무 길면 카드 안에서만 스크롤) */
+#sm-card-box { flex: 0 0 auto !important; background: var(--sm-bg-surface);
+  border: 1px solid var(--sm-border-strong); border-left: 4px solid var(--sm-accent); border-radius: var(--sm-radius);
+  padding: var(--sm-space-3) var(--sm-space-4); gap: var(--sm-space-2); }
+#sm-card-head, #sm-card-foot { flex: 0 0 auto; }
+#sm-chat-tools button { white-space: nowrap; width: auto !important; flex: 0 0 auto !important; min-width: 0 !important; }
+#sm-evidence-latest { background: transparent !important; border-color: var(--sm-border-decor) !important; color: var(--sm-accent) !important; }
+/* 카드 내용이 길면 내용만 카드 안에서 스크롤하고, 승인·거절 버튼은 항상 보이게 한다. */
+#sm-card-body { max-height: clamp(64px, 18vh, 200px) !important; overflow-y: auto !important; padding-right: var(--sm-space-1); }
+.sm-card-title { font-size: calc(17px * var(--sm-scale)); font-weight: 600; margin: 0 0 2px; }
+.sm-card-summary { font-size: calc(16px * var(--sm-scale)); margin: 0; }
+.sm-card-label { font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); margin: var(--sm-space-2) 0 var(--sm-space-1); }
+.sm-change { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--sm-space-2); align-items: stretch; margin-bottom: var(--sm-space-2); }
+.sm-change-side { border-radius: var(--sm-radius-sm); padding: var(--sm-space-2) var(--sm-space-3); }
+.sm-change-before { background: var(--sm-bg); border: 1px solid var(--sm-border-decor); color: var(--sm-text-muted); }
+.sm-change-after { background: var(--sm-accent-bg); border: 1px solid var(--sm-accent); }
+.sm-change-label { font-size: calc(13px * var(--sm-scale)); font-weight: 600; }
+.sm-change-after .sm-change-label { color: var(--sm-accent); }
+.sm-change-when { font-size: calc(16px * var(--sm-scale)); font-weight: 600; color: var(--sm-text); font-variant-numeric: tabular-nums; }
+.sm-change-before .sm-change-when { color: var(--sm-text-muted); font-weight: 400; }
+.sm-change-title { font-size: calc(15px * var(--sm-scale)); }
+.sm-change-arrow { align-self: center; font-size: 20px; color: var(--sm-text-muted); }
+.sm-card-items { list-style: none; margin: 0 0 var(--sm-space-2); padding: 0; border: 1px solid var(--sm-border-decor); border-radius: var(--sm-radius-sm); }
+.sm-card-items li { display: flex; justify-content: space-between; padding: 6px var(--sm-space-3); font-size: calc(16px * var(--sm-scale)); }
+.sm-card-items li + li { border-top: 1px solid var(--sm-border-decor); }
+.sm-item-qty { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sm-card-message { margin: 0 0 var(--sm-space-2); padding: var(--sm-space-2) var(--sm-space-3); border-left: 3px solid var(--sm-border-strong); background: var(--sm-bg); font-size: calc(15px * var(--sm-scale)); white-space: pre-line; overflow-wrap: anywhere; }
+.sm-card-facts { margin: 0 0 var(--sm-space-2); padding-left: 18px; font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); }
+.sm-card-preview { white-space: pre-line; overflow-wrap: anywhere; font-size: calc(15px * var(--sm-scale)); background: var(--sm-bg); border: 1px solid var(--sm-border-decor); border-radius: var(--sm-radius-sm); padding: var(--sm-space-3); margin: 0 0 var(--sm-space-2); }
+.sm-card-raw { margin: 0 0 var(--sm-space-2); font-size: calc(14px * var(--sm-scale)); }
+.sm-card-raw summary { cursor: pointer; color: var(--sm-text-muted); min-height: 28px; }
+.sm-card-raw[open] .sm-card-preview { margin-top: var(--sm-space-2); }
+.sm-card-mock { font-size: calc(15px * var(--sm-scale)); font-weight: 400; background: var(--sm-accent-bg); border-radius: var(--sm-radius-sm); padding: 6px var(--sm-space-3); margin: 0 0 var(--sm-space-1); }
+.sm-card-hint { font-size: calc(13px * var(--sm-scale)); color: var(--sm-text-muted); margin: 0; }
+.sm-card-mock .sm-card-hint { display: inline; }
+#sm-card-actions { gap: var(--sm-space-2); flex-wrap: wrap; }
+#sm-card-actions button { min-height: 44px; flex: 0 1 auto; min-width: 140px; }
+
+/* %% 10. 입력창·보내기 (같은 높이, 아래에 고정) */
+#sm-composer { flex: 0 0 auto; gap: var(--sm-space-2); align-items: flex-end; flex-wrap: nowrap; }
+#sm-input { flex: 1 1 auto; min-width: 0; }
+#sm-input textarea { border: 1px solid var(--sm-border-strong) !important; border-radius: var(--sm-radius) !important;
+  background: var(--sm-bg-surface) !important; padding: 11px var(--sm-space-3) !important; line-height: 1.5 !important;
+  min-height: var(--sm-control-h) !important; box-sizing: border-box; }
+#sm-input textarea:focus { border-color: var(--sm-accent) !important; box-shadow: 0 0 0 1px var(--sm-accent) !important; }
+#sm-send { flex: 0 0 auto; min-width: 96px; min-height: var(--sm-control-h); height: var(--sm-control-h); }
+#sm-hint { flex: 0 0 auto; margin-top: calc(var(--sm-space-2) * -1) !important; }
+.sm-hint { font-size: calc(13px * var(--sm-scale)); color: var(--sm-text-muted); }
+#sm-notice { flex: 0 0 auto; }
+.sm-notice { font-size: calc(15px * var(--sm-scale)); color: var(--sm-text); background: var(--sm-accent-bg); border-radius: var(--sm-radius-sm); padding: var(--sm-space-2) var(--sm-space-3); }
+
+/* %% 11. 오른쪽 정보 패널 */
+#sm-panel-head { align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--sm-space-2); border-bottom: 1px solid var(--sm-border-decor); padding-bottom: var(--sm-space-2); }
+.sm-panel-title { font-size: calc(20px * var(--sm-scale)); font-weight: 600; margin: 0; }
+#sm-panel-close { flex: 0 0 auto; min-width: 64px; min-height: 40px; }
+.sm-panel { font-size: calc(15px * var(--sm-scale)); }
+.sm-panel h4 { font-size: calc(16px * var(--sm-scale)); font-weight: 600; margin: var(--sm-space-4) 0 var(--sm-space-2); }
+.sm-panel p { margin: 0 0 var(--sm-space-2); }
+.sm-panel-sub { font-weight: 600; }
+.sm-list { list-style: none; margin: 0; padding: 0; }
+.sm-list li { border-top: 1px solid var(--sm-border-decor); padding: var(--sm-space-3) 0; }
+.sm-list li:last-child { border-bottom: 1px solid var(--sm-border-decor); }
+.sm-item-time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sm-item-title { margin-top: 2px; }
+.sm-item-meta { font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); margin-top: 2px; overflow-wrap: anywhere; }
+.sm-tag { display: inline-block; font-size: calc(13px * var(--sm-scale)); border: 1px solid var(--sm-border-strong); border-radius: var(--sm-radius-sm); padding: 0 6px; margin-right: 4px; color: var(--sm-text); }
+.sm-tag-done { border-color: var(--sm-success); color: var(--sm-success); }
+.sm-tag-cancel { color: var(--sm-text-muted); }
+.sm-empty { color: var(--sm-text-muted); padding: var(--sm-space-4) 0; }
+.sm-error { color: var(--sm-error); background: var(--sm-error-bg); border: 1px solid var(--sm-error); border-radius: var(--sm-radius-sm); padding: var(--sm-space-2) var(--sm-space-3); }
+.sm-basis { font-size: calc(13px * var(--sm-scale)); color: var(--sm-text-muted); margin-top: var(--sm-space-3); }
+.sm-excerpt { font-size: calc(14px * var(--sm-scale)); background: var(--sm-bg); border-left: 3px solid var(--sm-border-decor); padding: var(--sm-space-2) var(--sm-space-3); margin-top: var(--sm-space-2); white-space: pre-line; overflow-wrap: anywhere; }
+.sm-panel a { color: var(--sm-accent); text-decoration: underline; overflow-wrap: anywhere; }
+.sm-table { width: 100%; border: none !important; border-collapse: collapse; font-size: calc(14px * var(--sm-scale)); font-variant-numeric: tabular-nums; }
+.sm-table th, .sm-table td { border: none !important; border-bottom: 1px solid var(--sm-border-decor) !important; padding: 6px 4px; text-align: left; background: transparent !important; }
+.sm-table thead th { font-weight: 600; color: var(--sm-text-muted); }
+.sm-table tbody th { font-weight: 400; color: var(--sm-text-muted); }
+#sm-sched-day { background: transparent !important; border: none !important; padding: 0 !important; }
+.sm-dev pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: var(--sm-bg); border: 1px solid var(--sm-border-decor); border-radius: var(--sm-radius-sm); padding: var(--sm-space-2); }
+
+/* %% 12. 비활성·포커스 (보이는 포커스 2px 강조색, 비활성은 흐림 + 커서) */
+.gradio-container button:disabled, .gradio-container textarea:disabled { opacity: 0.45 !important; cursor: not-allowed !important; }
+.gradio-container button:focus-visible, .gradio-container textarea:focus-visible,
+.gradio-container input:focus-visible, .gradio-container a:focus-visible, .gradio-container summary:focus-visible {
+  outline: 2px solid var(--sm-accent) !important; outline-offset: 2px !important;
+}
+
+/* %% 13. PC 확대 대응
+   900~1199px: 사이드바·패널 폭 축소 / 900px 미만(200% 확대 등)·높이 500px 미만: 고정 높이를 풀고 페이지 세로 스크롤 허용 */
+@media (max-width: 1199px) {
+  :root { --sm-sidebar-w: 208px; --sm-panel-w: 320px; }
+  #sm-main { padding: var(--sm-space-3) var(--sm-space-4); }
+}
+@media (max-width: 899px), (max-height: 499px) {
+  #sm-app, #sm-sidebar, #sm-main, #sm-panel { height: auto; overflow: visible; }
+  #sm-chat { flex: 0 0 auto !important; height: max(320px, 60vh) !important; max-height: max(320px, 60vh) !important; }
+  #sm-welcome { flex: 0 0 auto; }
+  #sm-card-body { max-height: none !important; overflow: visible !important; }
+}
+@media (max-width: 899px) {
+  #sm-app { flex-direction: column !important; }
+  #sm-sidebar { order: -2; flex: 0 0 auto !important; width: 100%; flex-direction: row !important; flex-wrap: wrap;
+    align-items: center; border-right: none; border-bottom: 1px solid var(--sm-border-decor); padding: var(--sm-space-2) var(--sm-space-3); gap: var(--sm-space-1); }
+  #sm-sidebar > * { width: auto !important; flex: 0 0 auto !important; }
+  .sm-brand { padding: 0 var(--sm-space-3) 0 0; }
+  .sm-brand-sub, #sm-nav-label { display: none; }
+  .sm-side-label { padding: 0 var(--sm-space-1) 0 var(--sm-space-3); }
+  .sm-nav { border-left: none !important; border-bottom: 3px solid transparent !important; border-radius: 0 !important; }
+  .sm-nav-active { border-bottom-color: var(--sm-accent) !important; }
+  #sm-panel { order: -1; flex: 0 0 auto !important; width: 100%; border-left: none; border-bottom: 1px solid var(--sm-border-decor); }
+  .sm-change { grid-template-columns: 1fr; }
+  .sm-change-arrow { transform: rotate(90deg); justify-self: center; }
+}
+
+/* 예보 표: Gradio 기본 표 테두리(.prose table)보다 우선해 가로 구분선만 남긴다. */
+#sm-panel .sm-table, #sm-panel .sm-table th, #sm-panel .sm-table td { border: none !important; }
+#sm-panel .sm-table th, #sm-panel .sm-table td { border-bottom: 1px solid var(--sm-border-decor) !important; }
+
+/* %% 14. 3차 디자인 보완 (2026-11-30)
+   - 글씨 크기 세그먼트: 글자를 가로·세로 가운데에 맞춘다(Gradio가 글자 앞에 주는 여백 제거).
+   - 긴 답변: 문단·목록·구역(공식 안전 안내, 확인한 예보)을 여백과 구분선으로 나눈다. 장식 카드·배지는 쓰지 않는다.
+   - 승인 카드: 내용이 들어갈 자리가 있으면 스크롤 없이 모두 보이고, 부족할 때만 내용 부분이 스크롤된다.
+   - 사용 안내: 필수 안내는 항상 보이고, 나머지는 접고 펼친다. */
+#sm-font label { display: flex !important; align-items: center !important; justify-content: center !important;
+  height: 40px; min-height: 40px !important; line-height: 1 !important; text-align: center; }
+#sm-font label > span, #sm-font label span { margin: 0 !important; padding: 0 !important; line-height: 1.2 !important; }
+
+.sm-ans { white-space: normal; }
+.sm-ans-p { margin: 0 0 var(--sm-space-2); white-space: pre-line; }
+.sm-ans-block + .sm-ans-block { margin-top: var(--sm-space-3); }
+.sm-ans-block > .sm-ans-p:last-child, .sm-ans-sec > .sm-ans-p:last-child { margin-bottom: 0; }
+.sm-ans-list { margin: var(--sm-space-1) 0 var(--sm-space-2); padding-left: 1.2em; }
+.sm-ans-list li { margin: 0 0 var(--sm-space-1); padding-left: 2px; }
+.sm-ans-sub { display: block; font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); }
+.sm-ans-sec { margin-top: var(--sm-space-4); padding-top: var(--sm-space-3); border-top: 1px solid var(--sm-border-decor); font-size: calc(16px * var(--sm-scale)); }
+.sm-ans-sec-title { font-size: calc(15px * var(--sm-scale)); font-weight: 600; color: var(--sm-text); margin-bottom: var(--sm-space-1); }
+.sm-ans-sec-note { font-weight: 400; font-size: calc(13px * var(--sm-scale)); color: var(--sm-text-muted); }
+.sm-ans-sec .sm-ans-p { font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); }
+.sm-ans-raw summary { cursor: pointer; font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); min-height: 28px; }
+.sm-ans-raw[open] summary { margin-bottom: var(--sm-space-1); }
+.sm-ans-facts { margin-top: var(--sm-space-4); padding-top: var(--sm-space-3); border-top: 1px solid var(--sm-border-decor); }
+.sm-ans-facts-title { font-size: calc(15px * var(--sm-scale)); font-weight: 600; margin-bottom: var(--sm-space-1); }
+.sm-ans-facts-row { display: flex; flex-wrap: wrap; gap: var(--sm-space-1) var(--sm-space-5); }
+.sm-fact { white-space: nowrap; }
+.sm-fact-k { font-size: calc(14px * var(--sm-scale)); color: var(--sm-text-muted); }
+.sm-fact-v { font-size: calc(18px * var(--sm-scale)); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.sm-msg-ev { margin-top: var(--sm-space-3); text-decoration: none; }
+.sm-msg-ev-link { display: inline-flex; align-items: center; gap: 6px; color: var(--sm-accent); font-size: calc(14px * var(--sm-scale));
+  font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sm-msg-ev-link::before { content: ""; width: 16px; height: 16px; background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'><path d='M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1V19c-3-1-6-1-9 1-3-2-6-2-9-1z'/><path d='M12 6.5V20'/></svg>") center / 16px 16px no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'><path d='M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1V19c-3-1-6-1-9 1-3-2-6-2-9-1z'/><path d='M12 6.5V20'/></svg>") center / 16px 16px no-repeat; }
+
+/* 승인 카드 공간 배분: 카드는 필요한 만큼만 차지하고(최대 가운데 영역의 62%), 부족하면 내용 부분만 스크롤 */
+#sm-card-box { flex: 0 1 auto !important; min-height: 0 !important; max-height: 62%; display: flex !important; flex-direction: column; }
+#sm-card-body { flex: 1 1 auto; min-height: 56px; max-height: none !important; }
+#sm-chat.sm-chat-with-card { min-height: 96px; }
+
+/* 사용 안내: 필수 안내(항상 표시) + 접고 펼치는 항목 */
+.sm-guide-must { list-style: none; margin: 0 0 var(--sm-space-3); padding: var(--sm-space-3); background: var(--sm-accent-bg); border-radius: var(--sm-radius-sm); }
+.sm-guide-must li { margin: 0 0 var(--sm-space-1); font-size: calc(14px * var(--sm-scale)); }
+.sm-guide-must li:last-child { margin-bottom: 0; }
+.sm-guide-item { border-top: 1px solid var(--sm-border-decor); }
+.sm-guide-item:last-of-type { border-bottom: 1px solid var(--sm-border-decor); }
+.sm-guide-item summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+  min-height: 48px; font-size: calc(16px * var(--sm-scale)); font-weight: 600; color: var(--sm-text); }
+.sm-guide-item summary::-webkit-details-marker { display: none; }
+.sm-guide-item summary::after { content: "⌄"; color: var(--sm-text-muted); font-size: 18px; transition: transform 0.15s; }
+.sm-guide-item[open] summary::after { transform: rotate(180deg); }
+.sm-guide-item p { margin: 0 0 var(--sm-space-3); color: var(--sm-text-muted); }
+#sm-dev, #sm-reset { border: none !important; border-bottom: 1px solid var(--sm-border-decor) !important; border-radius: 0 !important;
+  background: transparent !important; padding: 0 !important; margin: 0 !important; }
+#sm-dev > button, #sm-reset > button, #sm-dev .label-wrap, #sm-reset .label-wrap { min-height: 48px; font-size: calc(16px * var(--sm-scale)) !important; font-weight: 600 !important; padding: 0 !important; }
+#sm-guide-extra { gap: 0 !important; }
+
+/* 개발자 정보: 묶음 표와 도구 호출 순서 */
+.sm-dev h4 { margin-top: var(--sm-space-3); }
+.sm-kv th { width: 42%; }
+.sm-trace { margin: 0; padding-left: 1.4em; font-size: 13px; color: var(--sm-text); }
+.sm-trace li { margin-bottom: 2px; overflow-wrap: anywhere; }
+/* 예보·개발자 표의 세로선: Gradio 기본 스타일이 표의 행(tr)에 테두리를 붙여 생긴다. 행 테두리를 없앤다. */
+#sm-panel .sm-table tr { border: none !important; }
+
+/* 물품 목록: 표 대신 한 줄 나열(줄바꿈 허용)로 카드 높이를 줄인다. */
+.sm-card-items { display: flex; flex-wrap: wrap; gap: var(--sm-space-1) var(--sm-space-2); border: none !important; padding: 0; margin: 0 0 var(--sm-space-2); }
+.sm-card-items li { display: inline-flex !important; gap: 6px; border: 1px solid var(--sm-border-decor) !important; border-radius: var(--sm-radius-sm); padding: 2px var(--sm-space-2) !important; }
+.sm-card-items li + li { border-top: 1px solid var(--sm-border-decor) !important; }
+#sm-card-box { max-height: 66%; }
+/* Gradio Accordion(개발자 정보·시연 초기화) 머리를 사용 안내 항목과 같은 모양으로 맞추고, 폭 넘침으로 생기던 가로 스크롤 막대를 없앤다. */
+#sm-dev, #sm-reset { overflow: hidden !important; width: 100% !important; box-sizing: border-box; }
+#sm-dev .label-wrap, #sm-reset .label-wrap { width: 100% !important; box-sizing: border-box; display: flex !important;
+  justify-content: space-between !important; align-items: center !important; min-height: 48px; padding: 0 !important; }
+#sm-dev .label-wrap > span:first-child, #sm-reset .label-wrap > span:first-child { font-size: calc(16px * var(--sm-scale)) !important;
+  font-weight: 600 !important; color: var(--sm-text) !important; }
+#sm-dev .label-wrap .icon, #sm-reset .label-wrap .icon { color: var(--sm-text-muted) !important; }
