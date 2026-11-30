@@ -14,7 +14,8 @@
 화면 모델 주요 키 (docs/7단계_UI_설계명세서.md에 정리 예정)
   session_id, token, rev, status{level,text}, messages[{role,kind,text,ref,evidence_count}], latest_evidence{ref,count},
   notice, card{action_id,type,title,summary,preview,approve_label,reject_label,mock,change,items,message,facts},
-  can_end_consultation, busy, input_text(None이면 입력창 유지), panel{kind,...} 또는 None, dev{rows,trace}
+  can_end_consultation, busy(처리 중·결과 미확인 → 변경 버튼 잠금), needs_refresh('처리 결과 확인' 버튼 표시),
+  generation(새 대화·초기화마다 증가), input_text(None이면 입력창 유지), panel{kind,...} 또는 None, dev{rows,trace}
 """
 
 # %% 공통 라이브러리와 설정값
@@ -431,8 +432,12 @@ def build_ui(controller: Any, *, preview: bool = False,
     """controller: open_session·send·press·end_consultation·new_conversation·reset_demo·panel (7-5에서 close_session 등 추가)"""
     with gr.Blocks(analytics_enabled=False, title="SafeMate", fill_height=True, fill_width=True) as demo:
         # 1. 판정·세션 값: 세션 id는 gr.State(문자열만), 토큰·카드 id는 클릭 시점 값이 전달되는 숨은 Textbox
-        sid = gr.State("")
+        # 탭을 닫아 Gradio가 이 화면의 상태를 지울 때 백엔드 세션에 '닫힘'을 알린다(정리는 유예 시간 뒤).
+        close_cb = getattr(controller, "close_session", None)
+        sid = gr.State("", delete_callback=close_cb) if callable(close_cb) else gr.State("")
         panel_kind = gr.State("")
+        panel_gen = gr.State(0)          # 열려 있는 패널을 읽은 대화 세대(generation)
+        gen_state = gr.State(0)          # 화면에 마지막으로 그린 대화 세대. 다르면 이전 대화의 패널이므로 닫는다.
         messages_state = gr.State([])   # 화면에 그린 메시지의 참조값(ref) 목록. 답변을 눌렀을 때 근거를 찾는 데만 쓴다.
         token = gr.Textbox(visible=False, elem_id="sm-token")
         card_id = gr.Textbox(visible=False, elem_id="sm-card-id")
@@ -472,6 +477,7 @@ def build_ui(controller: Any, *, preview: bool = False,
                     evidence_latest = gr.Button("최근 답변의 근거 보기", visible=False, elem_id="sm-evidence-latest",
                                                 size="sm", scale=0)
                     end_btn = gr.Button("상담 끝내기", visible=False, elem_id="sm-end", size="sm", scale=0)
+                    refresh_btn = gr.Button("처리 결과 확인", visible=False, elem_id="sm-refresh", size="sm", scale=0)
                 with gr.Column(elem_id="sm-card-box", visible=False) as card_box:
                     card_head = gr.HTML(elem_id="sm-card-head")
                     card_html = gr.HTML(elem_id="sm-card-body")
@@ -507,8 +513,9 @@ def build_ui(controller: Any, *, preview: bool = False,
 
         # 5. 그리기: 화면 모델 → 컴포넌트 갱신값
         all_out = [token, card_id, status_html, welcome, chat, messages_state, evidence_latest, end_btn, card_box,
-                   card_head, card_html, card_foot, approve_btn, reject_btn, notice_html, msg, send_btn, dev_html]
-        panel_out = [panel_kind, panel_col, panel_title, sched_day, panel_html, guide_extra, *nav.values()]
+                   card_head, card_html, card_foot, approve_btn, reject_btn, notice_html, msg, send_btn, dev_html,
+                   gen_state, refresh_btn, nav_new, reset_ask, reset_yes]
+        panel_out = [panel_kind, panel_gen, panel_col, panel_title, sched_day, panel_html, guide_extra, *nav.values()]
 
         def nav_updates(active: str) -> dict:
             return {btn: gr.Button(elem_classes=["sm-nav", "sm-nav-active"] if key == active else ["sm-nav"])
@@ -519,6 +526,7 @@ def build_ui(controller: Any, *, preview: bool = False,
             messages = vm.get("messages") or []
             busy = bool(vm.get("busy"))
             unavailable = (vm.get("status") or {}).get("level") == "unavailable"   # 실행 불가면 입력·버튼 모두 비활성
+            locked = busy or unavailable       # 처리 중·결과 미확인·실행 불가: 변경 버튼을 모두 잠근다(컨트롤러도 다시 막음)
             latest = vm.get("latest_evidence") or {}
             text = vm.get("input_text")
             parts = render_card(card)
@@ -531,38 +539,60 @@ def build_ui(controller: Any, *, preview: bool = False,
                     messages_state: [m.get("ref") for m in messages],
                     evidence_latest: gr.Button(f"최근 답변의 근거 보기 ({int(latest.get('count') or 0)}개)",
                                                visible=bool(latest.get("count")) and not card),
-                    end_btn: gr.Button(visible=bool(vm.get("can_end_consultation")), interactive=not busy),
+                    end_btn: gr.Button(visible=bool(vm.get("can_end_consultation")), interactive=not locked),
                     card_box: gr.Column(visible=bool(card)), card_head: parts["head"], card_html: parts["body"],
                     card_foot: parts["foot"],
-                    approve_btn: gr.Button((card or {}).get("approve_label") or "승인하기", interactive=not busy),
-                    reject_btn: gr.Button((card or {}).get("reject_label") or "거절하기", interactive=not busy),
+                    approve_btn: gr.Button((card or {}).get("approve_label") or "승인하기", interactive=not locked),
+                    reject_btn: gr.Button((card or {}).get("reject_label") or "거절하기", interactive=not locked),
                     notice_html: render_notice(vm.get("notice")),
                     msg: gr.Textbox(interactive=not unavailable) if text is None else
                     gr.Textbox(value=text, interactive=not unavailable),
-                    send_btn: gr.Button(interactive=not busy and not unavailable),
-                    dev_html: render_dev(vm.get("dev"))}
+                    send_btn: gr.Button(interactive=not locked), nav_new: gr.Button(interactive=not locked),
+                    reset_ask: gr.Button(interactive=not locked), reset_yes: gr.Button(interactive=not locked),
+                    dev_html: render_dev(vm.get("dev")),
+                    gen_state: int(vm.get("generation") or 0),
+                    # 화면 대기 한도를 넘겨 결과를 받지 못한 경우에만 보인다(백엔드의 현재 상태를 다시 읽음, 재전송 아님).
+                    refresh_btn: gr.Button(visible=bool(vm.get("needs_refresh")))}
 
-        def render_panel_out(panel: dict[str, Any] | None) -> dict:
+        def keep_panel() -> dict:
+            return {k: gr.skip() for k in panel_out}
+
+        def render_panel_out(panel: dict[str, Any] | None, *, set_day: bool = False) -> dict:
+            """패널을 그린다. 다시 읽어도 화면보다 오래된 응답(stale)이면 아무것도 바꾸지 않는다.
+            날짜 선택 버튼의 값은 사용자가 누른 그대로 둔다. (늦은 응답이 사용자의 새 선택을 되돌리지 않게, 미리보기만 예외)"""
+            if panel and panel.get("stale"):
+                return keep_panel()
             kind = (panel or {}).get("kind") or ""
-            out = {panel_kind: kind, panel_col: gr.Column(visible=bool(panel)),
+            day_value = {"value": (panel or {}).get("day") or "오늘"} if set_day else {}
+            out = {panel_kind: kind, panel_gen: int((panel or {}).get("generation") or 0),
+                   panel_col: gr.Column(visible=bool(panel)),
                    panel_title: f'<h2 class="sm-panel-title">{esc(PANEL_TITLES.get(kind, "정보"))}</h2>',
-                   sched_day: gr.Radio(visible=kind == "schedule", value=(panel or {}).get("day") or "오늘"),
+                   sched_day: gr.Radio(visible=kind == "schedule", **day_value),
                    panel_html: render_panel(panel), guide_extra: gr.Column(visible=kind == "guide")}
             out.update(nav_updates(kind if kind in NAV_KEYS else "chat"))
             return out
 
-        # 6. 이벤트 연결: 화면 전용 동작은 큐 밖에서, 변경 작업은 sm-change 줄 하나로
+        # 6. 이벤트 연결: 줄(concurrency_id)마다 맡는 일이 다르다.
+        #    - sm-change(1개씩): 변경 작업. 대화 화면만 바꾸고 패널은 직접 바꾸지 않는다.
+        #    - sm-panel(1개씩, 누른 순서대로): 패널을 바꾸는 모든 동작(열기·날짜·근거·닫기·변경 뒤 다시 읽기).
+        #      순서가 바뀌지 않으므로 늦은 응답이 나중 동작(닫기·다른 날짜)을 덮지 못하고, 변경 뒤의 다시 읽기가 항상 나중에 온다.
+        #    - sm-check: '처리 결과 확인'. 다른 화면의 긴 변경 작업에 막히지 않는다.
         change = {"concurrency_id": "sm-change", "concurrency_limit": 1, "trigger_mode": "once",
                   "api_visibility": "private"}
-        read = {"concurrency_id": "sm-read", "concurrency_limit": 2, "api_visibility": "private"}
+        panel_lane = {"concurrency_id": "sm-panel", "concurrency_limit": 1, "trigger_mode": "multiple",
+                      "api_visibility": "private"}
+        # 날짜 선택은 always_last: 앞 요청을 기다리는 동안 여러 번 눌러도 마지막 선택은 반드시 처리한다.
+        day_lane = {**panel_lane, "trigger_mode": "always_last"}
+        check = {"concurrency_id": "sm-check", "concurrency_limit": 2, "trigger_mode": "once",
+                 "api_visibility": "private"}
         local = {"queue": False, "api_visibility": "private", "show_progress": "hidden"}
 
         def on_load(request: gr.Request):
             session, vm = controller.open_session(request)
-            return {sid: session, **render_all(vm), **render_panel_out(vm.get("panel"))}
+            shown = {sid: session, **render_all(vm)}
+            return {**shown, **render_panel_out(vm.get("panel"), set_day=True)} if preview else shown
 
-        demo.load(on_load, None, [sid, *all_out, *panel_out], **change)
-        # (7-5) 탭 닫기·새로고침 때 close_session 연결 예정
+        demo.load(on_load, None, [sid, *all_out, *(panel_out if preview else [])], **change)
 
         for button, question in zip(suggest_buttons, SUGGESTIONS):
             button.click(lambda q=question: q, None, msg, **local)
@@ -570,48 +600,69 @@ def build_ui(controller: Any, *, preview: bool = False,
         def on_send(session: str, tok: str, text: str):
             yield from (render_all(vm) for vm in controller.send(session, tok, text))
 
+        def sync_panel(session: str, kind: str, opened_gen: int, current_gen: int, day: str):
+            """변경 작업·결과 확인이 끝난 뒤, '지금' 열려 있는 패널을 실제 상태에 맞춘다. (State는 처리 시점 값)
+            이전 대화의 패널이면 닫고, 일정·기록이면 저장소를 다시 읽고, 그 밖이면 그대로 둔다."""
+            if not kind:
+                return keep_panel()
+            if preview or opened_gen != current_gen:
+                return render_panel_out(None)
+            return render_panel_out(controller.panel(session, kind, day=day)) if kind in ("schedule", "records") \
+                else keep_panel()
+
+        def then_sync(event: Any) -> None:
+            event.then(sync_panel, [sid, panel_kind, panel_gen, gen_state, sched_day], panel_out,
+                       show_progress="hidden", **panel_lane)
+
+        def on_press(decision: str) -> Callable:
+            return lambda session, tok, action: render_all(controller.press(session, tok, action, decision))
+
         gr.on([msg.submit, send_btn.click], on_send, [sid, token, msg], all_out, **change)
-        approve_btn.click(lambda s, t, c: render_all(controller.press(s, t, c, "approve")),
-                          [sid, token, card_id], all_out, **change)
-        reject_btn.click(lambda s, t, c: render_all(controller.press(s, t, c, "reject")),
-                         [sid, token, card_id], all_out, **change)
+        approved = approve_btn.click(on_press("approve"), [sid, token, card_id], all_out, **change)
+        rejected = reject_btn.click(on_press("reject"), [sid, token, card_id], all_out, **change)
         end_btn.click(lambda s, t: render_all(controller.end_consultation(s, t)), [sid, token], all_out, **change)
-        nav_new.click(lambda s, t: {**render_all(controller.new_conversation(s, t)), **render_panel_out(None)},
-                      [sid, token], [*all_out, *panel_out], **change)
+        renewed = nav_new.click(lambda s, t: render_all(controller.new_conversation(s, t)), [sid, token], all_out,
+                                **change)
+        then_sync(renewed)
+        if not preview:
+            then_sync(approved)
+            then_sync(rejected)
+        if hasattr(controller, "session_view"):
+            then_sync(refresh_btn.click(lambda s: render_all(controller.session_view(s)), sid, all_out, **check))
 
         def open_panel(kind: str) -> Callable:
-            def run(session: str, day: str):
-                return render_panel_out(controller.panel(session, kind, day=day))
-            return run
+            return lambda session, day: render_panel_out(controller.panel(session, kind, day=day))
+
+        def change_day(session: str, day: str, kind: str):
+            # 순서를 기다리는 사이 패널이 닫혔거나 다른 패널로 바뀌었으면 다시 열지 않는다.
+            return render_panel_out(controller.panel(session, "schedule", day=day)) if kind == "schedule" else keep_panel()
 
         def open_evidence_for(session: str, refs: list, evt: gr.SelectData):
             # 답변 말풍선을 누르면 그 답변의 근거(참조값 ref)를 연다. 근거가 없는 답변이면 패널을 바꾸지 않는다.
             index = evt.index if isinstance(evt.index, int) else (evt.index or [None])[0]
             ref = refs[index] if isinstance(index, int) and 0 <= index < len(refs or []) else None
-            if not ref:
-                return {k: gr.skip() for k in panel_out}
-            return render_panel_out(controller.panel(session, "evidence", ref=ref))
+            return render_panel_out(controller.panel(session, "evidence", ref=ref)) if ref else keep_panel()
 
-        nav["chat"].click(lambda: render_panel_out(None), None, panel_out, **local)
         for kind in ("schedule", "records", "guide"):
-            nav[kind].click(open_panel(kind), [sid, sched_day], panel_out, **read)
-        sched_day.input(open_panel("schedule"), [sid, sched_day], panel_out, **read)
-        evidence_latest.click(open_panel("evidence"), [sid, sched_day], panel_out, **read)
-        chat.select(open_evidence_for, [sid, messages_state], panel_out, **read)
-        panel_close.click(lambda: render_panel_out(None), None, panel_out, **local)
+            nav[kind].click(open_panel(kind), [sid, sched_day], panel_out, **panel_lane)
+        sched_day.input(change_day, [sid, sched_day, panel_kind], panel_out, **day_lane)
+        evidence_latest.click(open_panel("evidence"), [sid, sched_day], panel_out, **panel_lane)
+        chat.select(open_evidence_for, [sid, messages_state], panel_out, **panel_lane)
+        for closer in (nav["chat"], panel_close):     # 닫기도 같은 줄에서: 먼저 누른 열기의 늦은 응답보다 항상 나중에 반영
+            closer.click(lambda: render_panel_out(None), None, panel_out, show_progress="hidden", **panel_lane)
         font.input(None, font, None, js=FONT_JS, **local)
         reset_ask.click(lambda: gr.Row(visible=True), None, reset_confirm, **local)
         reset_no.click(lambda: gr.Row(visible=False), None, reset_confirm, **local)
-        reset_yes.click(lambda s, t: {**render_all(controller.reset_demo(s, t)), **render_panel_out(None),
-                                      reset_confirm: gr.Row(visible=False)},
-                        [sid, token], [*all_out, *panel_out, reset_confirm], **change)
+        then_sync(reset_yes.click(lambda s, t: {**render_all(controller.reset_demo(s, t)),
+                                                reset_confirm: gr.Row(visible=False)},
+                                  [sid, token], [*all_out, reset_confirm], **change))
 
         # 7. 디자인 미리보기: 고른 상태의 가짜 화면 모델을 그린다(백엔드 호출 없음)
         if preview and preview_states:
             def pick(name: str):
                 vm = {"input_text": "", **preview_states[name]}
                 vm["input_text"] = vm["input_text"] or ""
-                return {**render_all(vm), **render_panel_out(vm.get("panel"))}
+                return {**render_all(vm), **render_panel_out(vm.get("panel"), set_day=True)}
             state_pick.input(pick, state_pick, [*all_out, *panel_out], **local)
 
     demo.queue(default_concurrency_limit=1, max_size=16)

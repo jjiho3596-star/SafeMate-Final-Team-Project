@@ -51,9 +51,26 @@ def main(argv: list[str] | None = None) -> int:
         demo = ui.build_ui(ui_preview.PreviewController(), preview=True, preview_states=ui_preview.PREVIEW_STATES)
         return _launch(ui, demo, args.port)
 
-    # 2. 실제 시연: 백엔드 연결은 7-5에서 완성한다. 지금은 가짜 화면을 실제처럼 띄우지 않는다.
-    print("[준비 중] 백엔드 연결(7-5)은 아직 완성되지 않았어요. 지금은 --ui-preview 로 화면 모양만 볼 수 있어요.")
-    return 1
+    # 2. 실제 시연: 백엔드(.venv-xpu)를 자식 프로세스로 시작하고, 준비가 끝나면 화면을 연다.
+    import ui_client
+    client = ui_client.BackendClient(args.backend_python, device=args.device)
+    print("[시작] AI 백엔드를 준비하고 있어요. 임베딩 장치·자료 색인·Ollama 상태를 확인합니다. (처음 실행은 시간이 걸릴 수 있어요)")
+    try:
+        try:
+            info = client.start()
+        except ui_client.BackendGone as error:
+            print(f"[실행 불가] {error}")
+            return 1
+        status = info.get("status") or {}
+        print(f"[준비] 상태: {status.get('level')} {status.get('text') or ''}".rstrip())
+        print(f"[준비] 세션 폴더: .safemate/ui_sessions/{info.get('run_id')} (시연 데이터, Git에 올라가지 않음)")
+        print(f"[화면] 브라우저에서 http://127.0.0.1:{args.port} 을 여세요. 이 컴퓨터에서만 접속돼요. (종료: Ctrl+C)")
+        controller = ui_client.BackendController(client, wait_limit=float(args.wait_limit))
+        demo = ui.build_ui(controller)
+        return _launch(ui, demo, args.port)
+    finally:
+        print("[종료] 백엔드를 정리하고 있어요. 처리 중인 요청이 있으면 끝날 때까지 기다립니다.")
+        client.close()
 
 
 def _launch(ui, demo, port: int) -> int:
