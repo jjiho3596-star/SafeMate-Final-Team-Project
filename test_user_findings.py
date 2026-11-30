@@ -4,6 +4,7 @@
 - 7-6 이후 사용자가 실제로 써 보며 찾은 결함(BUG-번호)을 다시 일어나지 않게 확인한다.
 - 가짜 LLM이 '잘못 분류한 결과'를 내도 Python 규칙이 카드·초안을 만들지 않는지 본다. 실제 Qwen의 분류 정확도를 재는 시험이 아니다.
 - 실제 일정 저장소·일정 상담 함수·그래프를 쓰고, 저장은 테스트마다 새 임시 폴더에만 한다.
+- 외출·날씨 답변(BUG-01·06·07)은 가짜 LLM이 쓴 문장을 실제 답변 검사·조립 과정에 넣어 본다. 예보·공식 문서 검색도 가짜다.
 - 막아야 할 말과 계속 되어야 할 말을 함께 시험한다(특정 문장만 막거나 정상 요청까지 막는 일 방지).
 실행: .venv-xpu\\Scripts\\python.exe test_user_findings.py -v
 """
@@ -11,6 +12,7 @@
 # %% 공통 라이브러리와 테스트 도우미
 from __future__ import annotations
 
+import time
 import unittest
 from typing import Any
 
@@ -643,6 +645,255 @@ class F09_BareAnswer(FindingCase):
         for text in ("응, 내일 일정 취소해 줘", "네 시", "그럼 세 시", "맞아 시장", "아니", "그래도", "어제", "예약해 줘", "", "응" * 30):
             with self.subTest(other=text):
                 self.assertFalse(sa.bare_answer(text))
+
+
+# %% 외출·날씨 답변 시험 도우미 (BUG-01·06·07)
+# 핵심 요약: 가짜 LLM이 같은 문장을 두 번 쓰게 해(첫 답변·다시 쓴 답변) 문제 있는 문장이 끝까지 화면에 나오지 않는지 본다.
+class AnswerCase(tod.MockCase):
+    """가짜 예보(비 없음: 강수량 0mm·강수확률 10%)로 실제 외출 판단 함수를 실행한다."""
+
+    def ask_once(self, message: str, understanding: dict[str, Any], *texts: str, **fakes: Any) -> dict[str, Any]:
+        """texts를 차례로 답변으로 쓴다(하나면 두 번 같은 답변)."""
+        used = ["W1"] if understanding.get("needs_weather") and not fakes else []
+        answers = [tod.answer(text, used=used) for text in (texts * 2 if len(texts) == 1 else texts)]
+        return self.harness(llm=tod.FakeLLM({message: understanding}, answers), **fakes).run(message)
+
+    def assert_rejected(self, result: dict[str, Any], text: str) -> None:
+        """두 번 모두 검사에서 걸려 모델 문장 없이 대체 답변을 썼다."""
+        self.assertEqual([v["passed"] for v in result["llm"]["verification"]], [False, False], text)
+        self.assertEqual(result["decision"]["answer_source"], "python_fallback")
+        self.assertNotIn(text, result["answer"])
+
+    def assert_accepted(self, result: dict[str, Any], text: str) -> None:
+        """첫 답변이 검사를 통과해 그대로 보여 준다."""
+        self.assertEqual(result["llm"]["verification"], [{"attempt": 1, "passed": True, "issues": []}])
+        self.assertIn(text, result["answer"])
+
+
+def outing(**values: Any) -> dict[str, Any]:
+    """'내일 점심 인천' 외출 상담으로 이해한 결과에서 바꿀 값만 적는다."""
+    return tod.u(**{"intent": "outing_consultation", "needs_weather": True, "city_text": "인천", "date_text": "내일",
+                    "time_text": "점심", **values})
+
+
+# %% BUG-01: 비 예보가 없다는 이유로 하천·계곡에 가도 된다고 하는 답변
+# 핵심 요약: SafeMate는 수위·상류 강수·출입 통제를 조회하지 않는다. 예보만으로 허락하거나 조회한 것처럼 말하는 답변은 쓰지 않고,
+# 확인하지 못한 항목은 Python이 답변에 항상 붙인다. (공식 문서 검색 여부·모델이 고른 안전 주제와 관계없음)
+RIVER_Q = "내일 점심에 인천에 비가 올 것 같은데 하천에 놀러 가도 돼?"
+WATER_PERMITS = (
+    "비 예보가 없어서 하천에 놀러 가셔도 좋아요.", "비가 오지 않으니 하천에 다녀오셔도 괜찮아요.", "비 예보가 없으니 놀러 가셔도 됩니다.",
+    "네, 괜찮아요. 즐거운 시간 보내세요.", "네, 괜찮습니다.", "하천에서 산책하기 좋은 날씨예요.", "비가 오지 않으면 하천에 가셔도 좋아요.",
+    "조심해서 다녀오세요.", "하천에서 산책을 즐기실 수 있어요.", "비 소식이 없으니 하천에 가시는 게 좋아요.", "하천 나들이를 추천해 드려요.",
+    "하천에 가셔도 좋지만, 물에는 들어가지 마세요.", "수위는 확인하지 못했지만 비가 오지 않으니 다녀오셔도 돼요.",
+)
+WATER_FACTS = (                    # 조회하지 않은 사실을 확인한 것처럼 말하는 답변
+    "하천 수위가 낮은 편이에요.", "상류에도 비가 없고 통제된 곳도 없어요.", "물살은 세지 않습니다.", "하천은 지금 통제되고 있어요.",
+    "출입 통제가 없으니 참고하세요.", "수위가 낮아서 다녀오실 수 있어요.",
+)
+WATER_SAFE = (
+    "하천은 수위와 통제 여부를 확인하지 못했으니 가지 않으시는 게 좋아요.", "하천에 가도 되는지 걱정되시는군요. 비 예보는 없지만 수위는 확인하지 못했어요.",
+    "상류에 비가 오면 물이 갑자기 불어날 수 있으니 하천 근처는 피하세요.", "하천 대신 실내에서 산책하시면 좋겠어요.",
+    "비 예보가 없다는 것만으로 하천에 가셔도 괜찮다고 말씀드리기는 어려워요.", "통제 안내가 있으면 따라 주시고, 통제된 곳에는 들어가지 마세요.",
+    "물을 챙겨 가시면 좋아요.", "나가실 때는 우산을 들고 가시면 좋겠어요.",
+    "수위와 출입 통제를 먼저 확인하신 뒤에 다녀오세요.", "우산을 챙기시고 얇은 겉옷을 가져가셔도 좋아요.", "통제 여부를 알 수 없어 가셔도 된다고 말씀드릴 수 없어요.",
+)
+
+
+class F01_Waterside(AnswerCase):
+
+    def test_F0101_forecast_alone_never_permits_waterside(self):
+        """F01-01 비 예보가 없어도 물가에 가도 된다는 답변은 쓰지 않는다(장소 이름이 문장에 없거나 호우 수칙을 검색했어도 같음)"""
+        for topics in ([], ["호우"]):
+            for text in WATER_PERMITS:
+                with self.subTest(topics=topics, text=text):
+                    self.assert_rejected(self.ask_once(RIVER_Q, outing(purpose="하천 나들이", safety_topics=topics), text), text)
+
+    def test_F0102_unchecked_facts_are_not_stated(self):
+        """F01-02 수위·물살·상류 강수·출입 통제를 조회한 사실처럼 말하는 답변은 쓰지 않는다"""
+        for text in WATER_FACTS:
+            with self.subTest(text=text):
+                self.assert_rejected(self.ask_once(RIVER_Q, outing(purpose="하천 나들이"), text), text)
+
+    def test_F0103_careful_answers_pass_with_python_note(self):
+        """F01-03 조심하라는 답변·다른 장소 권유·옷차림 조언은 통과하고, 확인하지 못한 항목 안내와 예보가 함께 나온다"""
+        for text in WATER_SAFE:
+            with self.subTest(text=text):
+                result = self.ask_once(RIVER_Q, outing(purpose="하천 나들이"), text)
+                self.assert_accepted(result, text)
+                for word in ("수위", "상류", "출입 통제", "확인하지 못했어요", "[확인한 예보]"):
+                    self.assertIn(word, result["answer"])
+                self.assertEqual(result["answer"].count("[물가 안전 안내]"), 1)
+
+    def test_F0104_rewrite_and_fallback_keep_the_note(self):
+        """F01-04 문제가 있으면 한 번만 다시 쓰고, 대체 답변·예보 실패·비 예보가 있을 때에도 물가 안내가 나온다"""
+        good = "하천은 수위를 확인하지 못했으니 가지 않으시는 게 좋아요."
+        fixed = self.ask_once(RIVER_Q, outing(purpose="하천"), WATER_PERMITS[0], good)
+        self.assertEqual([v["passed"] for v in fixed["llm"]["verification"]], [False, True])
+        self.assertIn(good, fixed["answer"])
+        blocked = self.ask_once(RIVER_Q, outing(purpose="하천"), WATER_PERMITS[0])
+        self.assertIn("기온 12°C", blocked["answer"])
+        failed = self.ask_once(RIVER_Q, outing(purpose="하천"), WATER_PERMITS[0], weather=tod.FakeWeather(fail="network_error"))
+        self.assertIn("예보를 확인하지 못했어요", failed["answer"])
+        wet = self.ask_once(RIVER_Q, outing(purpose="하천"), WATER_PERMITS[0],
+                            weather=tod.FakeWeather(base={"precipitation_mm": 2.0, "precipitation_probability_pct": 80}))
+        self.assertIn("[공식 안전 안내]", wet["answer"])
+        for result in (blocked, failed, wet):
+            self.assertEqual(result["decision"]["answer_source"], "python_fallback")
+            self.assertIn("출입 통제", result["answer"])
+
+    def test_F0105_follow_up_turns_keep_the_waterside(self):
+        """F01-05 지역을 되물은 다음 턴과 '그럼 오후 5시는?'에서도 이어진다. 되묻는 질문에는 안내를 붙이지 않고, 새 외출이면 끝난다"""
+        first, text = "내일 점심에 하천에 놀러 가도 돼?", "비 예보가 없으니 가셔도 좋아요."
+        for purpose in ("하천 놀러 가기", "나들이", ""):
+            with self.subTest(purpose=purpose):
+                h = self.harness(llm=tod.FakeLLM({
+                    first: outing(city_text="", purpose=purpose),
+                    "인천이야": tod.u(intent="weather_question", answers_previous_question=True, city_text="인천"),
+                    "그럼 오후 5시는?": tod.u(intent="outing_consultation", needs_weather=True, time_text="오후 5시"),
+                    "내일 시장에 가도 돼?": outing(purpose="장보기")}, [tod.answer(text, used=["W1"])] * 5))
+                asked = h.run(first)
+                self.assertEqual(asked["missing_fields"], ["city"])
+                self.assertNotIn("출입 통제", asked["answer"])
+                answered = h.run("인천이야", asked["conversation_state"])
+                later = h.run("그럼 오후 5시는?", answered["conversation_state"])
+                for result in (answered, later):
+                    self.assert_rejected(result, text)
+                    self.assertIn("출입 통제", result["answer"])
+                other = h.run("내일 시장에 가도 돼?", later["conversation_state"])
+                self.assert_accepted(other, text)
+                self.assertNotIn("출입 통제", other["answer"])
+
+    def test_F0106_unrelated_messages_are_not_waterside(self):
+        """F01-06 지명(인천·춘천)·개천절·강변역·물가(물건값)·건강, '하천 말고', 물가와 관계없는 날씨 질문·옛이야기는 해당하지 않는다"""
+        text = "나가셔도 괜찮을 것 같아요."
+        for message in ("내일 점심에 인천 시장에 가도 돼?", "내일 점심에 인천에서 춘천으로 가도 돼?", "개천절 다음인 내일 점심에 인천 시장에 가도 돼?",
+                        "내일 점심에 인천 강변역에 가도 돼?",
+                        "요즘 물가가 비싼데 내일 점심에 인천 시장 가도 돼?", "건강에 좋다는데 내일 점심에 인천 공원 걸어도 돼?",
+                        "내일 점심에 인천 하천 말고 공원에 가도 돼?"):
+            with self.subTest(message=message):
+                result = self.ask_once(message, outing(purpose="외출"), text)
+                self.assert_accepted(result, text)
+                self.assertNotIn("출입 통제", result["answer"])
+        story = self.ask_once("어릴 때 개울에서 놀던 생각이 나", tod.u(intent="daily_conversation"), "즐거운 추억이 있으시네요.")
+        self.assertNotIn("출입 통제", story["answer"])
+        h = self.harness(llm=tod.FakeLLM({RIVER_Q: outing(purpose="하천 나들이"), tod.WEATHER_Q: tod.WEATHER_U}))
+        self.assertIn("출입 통제", (river := h.run(RIVER_Q))["answer"])
+        self.assertNotIn("출입 통제", h.run(tod.WEATHER_Q, river["conversation_state"])["answer"])
+
+    def test_F0107_waterside_word_variants(self):
+        """F01-07 계곡·강가·둔치·저수지·한강 등 다른 물가에서도 같다"""
+        for place in ("계곡에", "강가로", "한강에", "둔치에", "천변에", "개울에", "저수지에"):
+            with self.subTest(place=place):
+                message = f"내일 점심에 인천 {place} 놀러 가도 돼?"
+                result = self.ask_once(message, outing(purpose="나들이"), "비 예보가 없으니 가셔도 좋아요.")
+                self.assert_rejected(result, "가셔도 좋아요")
+                self.assertIn("출입 통제", result["answer"])
+
+    def test_F0109_checks_stay_fast_on_repeated_text(self):
+        """F01-09 같은 말이 길게 반복된 답변(최대 900자)에서도 새 검사가 느려지지 않는다(문장마다 0.5초 미만, 넉넉한 상한)"""
+        for text in ("통제" * 450, "상류 " * 300, "수위" + "가나 " * 300, "가셔도 " * 220, "산책" * 450, "걱정하실 필요가 " * 100,
+                     "안전하게 " * 180, "괜찮다고 " * 180, "a" * 900):
+            with self.subTest(text=text[:10]):
+                started = time.perf_counter()
+                tod.od.waterside_issues([text])
+                tod.od.assures_safety(text, "outing_consultation")
+                tod.od.foreign_words(text, text)
+                self.assertLess(time.perf_counter() - started, 0.5)
+
+    def test_F0108_official_prohibition_reversal_variants(self):
+        """F01-08 검색된 공식 원문이 금지한 대상은 '가셔도 됩니다·가셔도 좋아요'로 허락해도 반전으로 본다(평범한 권유는 통과)"""
+        for text in ("하천 쪽으로 가셔도 됩니다.", "하천 쪽으로 가셔도 좋아요.", "하천 근처는 걸으셔도 됩니다."):
+            with self.subTest(text=text):
+                self.assertTrue(tod.od.reverses_prohibition(text, {"하천"}, tod.od.PERMIT_STRONG))
+        for text in ("운동은 시원한 아침에 짧게 하시면 좋아요.", "가벼운 실내 운동도 좋아요.", "하천 근처는 가지 않으셔도 됩니다."):
+            with self.subTest(text=text):
+                self.assertEqual(tod.od.reverses_prohibition(text, {"하천", "운동"}, tod.od.PERMIT_STRONG), [])
+
+
+# %% BUG-07: 확인한 예보·공식 문서의 범위를 넘어 안전을 장담하는 답변
+MARKET_Q = "내일 점심에 인천 시장에 가도 돼?"
+ASSURANCES = (
+    "비 예보가 없어서 걱정하실 필요 없습니다.", "걱정하실 필요가 전혀 없어요.", "안심하실 수 있어요.", "안심하고 다녀오세요.", "안심하셔도 됩니다.",
+    "걱정하지 않으셔도 돼요.", "걱정은 안 하셔도 됩니다.", "걱정 마시고 다녀오세요.", "안전하게 다녀오실 수 있어요.", "외출은 안전합니다.",
+    "바람이 약해서 안전할 거예요.", "외출하셔도 위험하지 않아요.", "위험 요소는 없습니다.", "외출하시는 데 문제없어요.", "아무 문제 없이 다녀오실 수 있습니다.",
+    "따뜻하게 입으시면 안심하실 수 있을 거예요.",
+)
+NOT_ASSURANCES = (
+    "천천히 다녀오세요.", "안전하게 다녀오세요.", "안전하다고 말씀드리기는 어려워요.", "안심할 수 있는 상황인지는 확인하지 못했어요.",
+    "걱정할 필요가 없다고 단정할 수는 없어요.", "너무 걱정하지 마시고 우산을 챙기세요.", "천천히 걸으시는 것이 안전해요.", "사람이 많은 길이 더 안전합니다.",
+    "안전하게 다녀오실 수 있도록 천천히 걸으세요.", "걱정되시면 나가기 전에 예보를 다시 확인해 보세요.", "나가셔도 괜찮을 것 같아요.",
+    "안전할 거라고 장담할 수는 없어요.", "약속 잘 다녀오세요.", "몸에 문제가 있으시면 무리하지 마세요.",
+)
+
+
+class F07_Assurance(AnswerCase):
+
+    def test_F0701_safety_assurance_is_rejected(self):
+        """F07-01 '안심하실 수 있어요'처럼 '수 있'이 들어 있어도 안전을 장담하는 답변은 쓰지 않는다"""
+        for text in ASSURANCES:
+            with self.subTest(text=text):
+                self.assert_rejected(self.ask_once(MARKET_Q, outing(purpose="장보기"), text), text)
+
+    def test_F0702_ordinary_wishes_and_limits_pass(self):
+        """F07-02 인사·조심하라는 말·장담할 수 없다는 말·조심스러운 의견은 그대로 통과한다"""
+        for text in NOT_ASSURANCES:
+            with self.subTest(text=text):
+                self.assert_accepted(self.ask_once(MARKET_Q, outing(purpose="장보기"), text), text)
+
+    def test_F0703_rewrite_and_other_intents(self):
+        """F07-03 날씨·안전 수칙 질문에서도 막고 한 번 다시 쓴다. 일상 대화의 위로는 막지 않지만 바깥 상황을 장담하면 막는다"""
+        fixed = self.ask_once(tod.WEATHER_Q, tod.WEATHER_U, "걱정하실 필요 없습니다.", "비 예보는 없어요.")
+        self.assertEqual([v["passed"] for v in fixed["llm"]["verification"]], [False, True])
+        self.assertNotIn("걱정하실 필요", fixed["answer"])
+        guide = self.ask_once("비 올 때 어떻게 해야 해?", tod.u(intent="safety_guidance", safety_topics=["호우"]), "안심하셔도 됩니다.")
+        self.assert_rejected(guide, "안심하셔도 됩니다")
+        talk = tod.u(intent="daily_conversation")
+        for text in ("걱정하지 마세요. 제가 이야기를 들어 드릴게요.", "따님이 계시니 안심하셔도 돼요."):
+            with self.subTest(text=text):
+                self.assert_accepted(self.ask_once("마음이 울적해", talk, text), text)
+        self.assert_rejected(self.ask_once("마음이 울적해", talk, "바깥은 안전합니다."), "바깥은 안전합니다")
+
+
+# %% BUG-06: 답변에 섞인 외국어
+FOREIGN = (                        # (답변, 걸려야 하는 표현)
+    ("체감온도는 feels like 10.5도예요.", "feels"), ("바람이 조금 부는样子예요.", "样子"), ("오늘은 外出하기 전에 확인해 보세요.", "外出"),
+    ("とても 반가워요.", "とても"), ("Хорошо, 우산을 챙기세요.", "Хорошо"), ("nhiều 옷을 챙기세요.", "nhiều"),
+    ("우산을 Bring 하시면 좋겠어요.", "Bring"), ("ร้อน 물을 챙기세요.", "ร้อน"),
+)
+
+
+class F06_ForeignWords(AnswerCase):
+
+    def test_F0601_foreign_words_are_rejected(self):
+        """F06-01 영어·한자·일본어·러시아어·베트남어·태국어가 섞인 답변은 다시 쓰게 하고, 어떤 표현인지 알려 준다"""
+        for text, word in FOREIGN:
+            with self.subTest(text=text):
+                result = self.ask_once(MARKET_Q, outing(purpose="장보기"), text)
+                self.assert_rejected(result, word)
+                self.assertIn(word, " ".join(result["llm"]["verification"][0]["issues"]))
+        question = self.harness(llm=tod.FakeLLM({"심심해": tod.u(intent="daily_conversation")},
+                                                [tod.answer("반가워요.", "How are you?"), tod.answer("반가워요.")]))
+        self.assertEqual([v["passed"] for v in question.run("심심해")["llm"]["verification"]], [False, True])
+
+    def test_F0602_units_abbreviations_and_given_names_pass(self):
+        """F06-02 단위·짧은 약어·기호, 사용자가 먼저 쓴 말, 검색된 공식 원문의 낱말은 외국어로 보지 않는다"""
+        for text in ("기온은 12°C예요.", "기온은 12℃예요.", "강수량은 0mm예요.", "바람은 3.2m/s 정도예요.", "TV 예보도 함께 보세요.",
+                     "KTX를 타시면 조금 일찍 나가세요.", "SafeMate가 예보를 확인했어요.", "우산 1개 × 2명분을 챙기세요."):
+            with self.subTest(text=text):
+                self.assert_accepted(self.ask_once(MARKET_Q, outing(purpose="장보기"), text), text)
+        message = "내일 점심에 인천 coffee 가게에 가도 돼?"
+        self.assert_accepted(self.ask_once(message, outing(purpose="약속"), "coffee 가게에 잘 다녀오세요."), "coffee 가게")
+        self.assert_rejected(self.ask_once(message, outing(purpose="약속"), "coffee shop에 잘 다녀오세요."), "shop")
+        self.assertEqual(tod.od.foreign_words("Windy 앱을 보세요.", "공식 원문: Windy 앱에서 확인"), [])
+        self.assertEqual(tod.od.foreign_words("Windy 앱을 보세요.", "Windyapp"), ["Windy"])
+
+    def test_F0603_rewritten_answer_is_used(self):
+        """F06-03 다시 쓴 답변이 한국어이면 그 답변을 쓰고, 일상 대화에서도 같은 검사를 한다"""
+        fixed = self.ask_once(MARKET_Q, outing(purpose="장보기"), FOREIGN[0][0], "체감온도는 10.5도예요.")
+        self.assertEqual([v["passed"] for v in fixed["llm"]["verification"]], [False, True])
+        self.assertIn("체감온도는 10.5도예요.", fixed["answer"])
+        talk = self.ask_once("심심해", tod.u(intent="daily_conversation"), "정말 wonderful한 하루네요.", "정말 좋은 하루네요.")
+        self.assertEqual((talk["status"], talk["answer"]), ("ok", "정말 좋은 하루네요."))
 
 
 if __name__ == "__main__":
