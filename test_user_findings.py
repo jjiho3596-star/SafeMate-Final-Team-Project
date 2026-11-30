@@ -896,5 +896,256 @@ class F06_ForeignWords(AnswerCase):
         self.assertEqual((talk["status"], talk["answer"]), ("ok", "정말 좋은 하루네요."))
 
 
+# %% BUG-04: 날짜·시각을 반복해서 묻거나, 이미 말한 값과 다른 날짜·시각으로 카드를 만드는 경우
+# 핵심 요약: 뜻은 모델이 정하지만, 모델이 날짜·시각을 빠뜨리거나 한 칸에 섞으면 사용자 원문으로만 바로잡는다.
+# 오전·오후가 모호하거나 이미 지난 시각이면 추측하지 않고 다시 묻고, 거절·불확실한 말은 날짜 대답으로 쓰지 않는다.
+SOON_SAY = "이따 오후 4시에 시장 갈 건데 일정 등록해줘"
+NEW, NEXT = {"operation": "create"}, {"operation": "create", "answers_previous_question": True}
+MOVE, MOVE_NEXT = {"operation": "update"}, {"operation": "update", "answers_previous_question": True}
+ASK_DAY = ("오후 4시에 시장 장보는 일정 등록해줘", dict(NEW, title="시장", time_text="오후 4시"))     # → '어느 날인지 알려 주세요.'
+
+
+def spot(day: int, hour: int, minute: int = 0) -> str:
+    """2026년 11월 day일 시각의 저장 형식 (기준일은 25일)"""
+    return ts.ss.iso(ts.at(day, hour, minute))
+
+
+class F04_DayAndTime(FindingCase):
+
+    def start_of(self, result: dict[str, Any]) -> str | None:
+        """승인 카드의 시작 시각. 카드가 없으면 None"""
+        return (result["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"].get("start_at")
+
+    def test_F0401_soon_with_clock_means_today(self):
+        """F04-01 '이따 오후 4시'는 모델이 어느 칸에 적어도(빠뜨리거나 '오늘'로 바꿔도) 되묻지 않고 오늘 16시 카드가 된다"""
+        for slots in (dict(date_text="이따", time_text="오후 4시"), dict(time_text="이따 오후 4시"), dict(date_text="이따 오후 4시"),
+                      dict(time_text="오후 4시"), dict(date_text="오늘", time_text="오후 4시"), dict(date_text="이따"),
+                      dict(shift_text="이따 오후 4시"), {}):
+            with self.subTest(slots=slots):
+                result = self.run_turns([(SOON_SAY, dict(NEW, title="시장", **slots))])[0]
+                self.assertEqual(self.start_of(result), spot(25, 16), result["answer"])
+        for message, time_text in (("있다가 오후 네 시에 산책 등록해 줘", "오후 네 시"), ("이따가 저녁 일곱 시에 산책 등록해 줘", "저녁 일곱 시")):
+            with self.subTest(message=message):
+                result = self.run_turns([(message, dict(NEW, title="산책", time_text=time_text))])[0]
+                self.assertEqual(self.start_of(result), spot(25, 16 if "네" in time_text else 19), result["answer"])
+
+    def test_F0402_soon_keeps_safe_questions(self):
+        """F04-02 이미 지난 '이따 오전 9시'는 내일로 바꾸지 않고, '이따 4시'는 오전·오후를 묻는다. 다른 날을 말했거나 '이따'가 시각과
+        떨어져 있거나 끝나는 시각이면 오늘로 정하지 않는다"""
+        for slots in (dict(date_text="이따", time_text="오전 9시"), dict(time_text="오전 9시"), {}):
+            with self.subTest(past=slots):
+                result = self.run_turns([("이따 오전 9시에 시장 갈 건데 등록해 줘", dict(NEW, title="시장", **slots))])[0]
+                self.assertEqual((result["proposed_action"], result["missing_fields"]), (None, ["time"]), result["answer"])
+                self.assertIn("이미 지난 시각", result["answer"])
+        results = self.run_turns([("이따 4시에 시장 갈 건데 등록해 줘", dict(NEW, title="시장", time_text="4시")), ("오후", dict(NEXT, time_text="오후"))])
+        self.assertEqual((results[0]["proposed_action"], results[0]["missing_fields"]), (None, ["time"]))
+        self.assertEqual(self.start_of(results[1]), spot(25, 16), results[1]["answer"])
+        tomorrow = self.run_turns([("이따 말고 모레 오후 4시에 산책 등록해 줘", dict(NEW, title="산책", date_text="모레", time_text="오후 4시"))])[0]
+        self.assertEqual(self.start_of(tomorrow), spot(27, 16))
+        for message, slots in (("이따 전화할게, 오후 4시에 산책 등록해 줘", dict(time_text="오후 4시")),
+                               ("이따 오후 4시까지 빨래 등록해 줘", {}), ("이따 오후 4시나 5시에 산책 등록해 줘", {})):
+            with self.subTest(message=message):
+                result = self.run_turns([(message, dict(NEW, title="산책" if "산책" in message else "빨래", **slots))])[0]
+                self.assertEqual((result["proposed_action"], result["missing_fields"]), (None, ["date"]), result["answer"])
+
+    def test_F0403_plain_date_answer_is_not_asked_again(self):
+        """F04-03 날짜를 물은 뒤의 '오늘·오늘이요·내일로 해 줘'는 모델이 날짜를 비우거나 시각 칸에 넣어도 이어지고, 앞서 말한 시각을 잃지 않는다"""
+        for text, day in (("오늘", 25), ("오늘이요", 25), ("아 오늘이요.", 25), ("모레로 해 줘", 27), ("금요일", 27), ("11월 30일", 30)):
+            word = text.split()[-1] if text.startswith("아") else text
+            for guess in (NEXT, dict(NEXT, time_text=word), {"operation": "other"}, dict(NEXT, date_text=word)):
+                with self.subTest(text=text, model=guess):
+                    results = self.run_turns([ASK_DAY, (text, guess)])
+                    self.assertEqual(results[0]["missing_fields"], ["date"])
+                    self.assertEqual(self.start_of(results[1]), spot(day, 16), results[1]["answer"])
+
+    def test_F0404_refusal_or_uncertain_text_is_not_a_date(self):
+        """F04-04 '오늘은 안 돼·오늘은 바빠·오늘 말고·글쎄 오늘?'은 모델이 값을 비웠을 때 날짜 대답으로 쓰지 않는다(카드 0, 다시 질문)"""
+        for text in ("오늘은 안 돼", "오늘은 바빠", "오늘 말고", "오늘은 못 가", "글쎄 오늘은 힘들어", "오늘 되려나"):
+            for guess in (NEXT, {"operation": "other"}):
+                with self.subTest(text=text, model=guess["operation"]):
+                    result = self.run_turns([ASK_DAY, (text, guess)])[1]
+                    self.assertIsNone(result["proposed_action"], result["answer"])
+                    self.assertIsNone((result["conversation_state"]["draft"] or {"date": None})["date"])
+
+    def test_F0405_new_time_in_the_answer_wins(self):
+        """F04-05 날짜·시각 질문에 둘 다 말하면(모델이 하나를 빠뜨려도) 앞서 말한 값이 아니라 새로 말한 날짜·시각으로 카드를 만든다"""
+        for guess in (dict(NEXT, date_text="오늘"), NEXT, dict(NEXT, date_text="오늘 오후 5시"), dict(NEXT, time_text="오늘 오후 5시"),
+                      dict(NEXT, time_text="오후 5시"), dict(NEXT, date_text="오늘", time_text="오후 5시"), {"operation": "other"}):
+            with self.subTest(model=guess):
+                self.assertEqual(self.start_of(self.run_turns([ASK_DAY, ("오늘 오후 5시", guess)])[1]), spot(25, 17))
+        self.assertIn(self.start_of(self.run_turns([ASK_DAY, ("오늘 저녁", dict(NEXT, date_text="오늘"))])[1])[11:13], ("18", "19", "20"))
+        for guess in (dict(NEXT, time_text="오후 5시"), dict(NEXT, time_text="모레 오후 5시"), NEXT):
+            with self.subTest(asked="time", model=guess):
+                results = self.run_turns([("오늘 산책 등록해 줘", dict(NEW, title="산책", date_text="오늘")), ("모레 오후 5시", guess)])
+                self.assertEqual(results[0]["missing_fields"], ["time"])
+                self.assertEqual(self.start_of(results[1]), spot(27, 17), results[1]["answer"])
+
+    def test_F0406_ampm_answer_keeps_the_clock(self):
+        """F04-06 '4시' → 오전·오후 질문 → '오후'는 16시다(오후의 빈 시간이 아님). 등록·변경·'반'·'저녁', 모델이 값을 비운 경우 모두 같다"""
+        walk = lambda said: (f"모레 {said}에 산책 등록해 줘", dict(NEW, title="산책", date_text="모레", time_text=said))
+        market = lambda said: (f"시장 {said}로 바꿔 줘", dict(MOVE, target_text="시장", new_time_text=said))
+        cases = ((walk("4시"), "오후", NEXT, "time_text", spot(27, 16)), (walk("네 시 반"), "오후요", NEXT, "time_text", spot(27, 16, 30)),
+                 (walk("7시"), "저녁", NEXT, "time_text", spot(27, 19)), (walk("8시"), "오전이요", NEXT, "time_text", spot(27, 8)),
+                 (market("6시"), "오후", MOVE_NEXT, "new_time_text", spot(26, 18)),
+                 (market("7시"), "저녁", MOVE_NEXT, "new_time_text", spot(26, 19)))
+        for first, text, follow, key, expected in cases:
+            word = text.removesuffix("이요").removesuffix("요")
+            for guess in (dict(follow, **{key: word}), follow, dict(follow, **{key: f"{word} 4시"}), dict(follow, time_text=word)):
+                with self.subTest(first=first[0], text=text, model=guess):
+                    results = self.run_turns([first, (text, guess)])
+                    self.assertEqual((results[0]["proposed_action"], results[0]["missing_fields"]), (None, ["time"]))
+                    self.assertEqual(self.start_of(results[1]), expected, results[1]["answer"])
+
+    def test_F0407_ampm_follow_up_boundaries(self):
+        """F04-07 오전·오후 질문에 새 시각을 말하면 그 시각을 쓰고, 알 수 없는 말이면 같은 시각의 오전·오후를 다시 묻는다.
+        '오후에 아무 때나'(위임)와 처음부터 '오후'라고만 한 등록은 기존처럼 빈 시간을 고른다"""
+        first = ("모레 4시에 산책 등록해 줘", dict(NEW, title="산책", date_text="모레", time_text="4시"))
+        changed = self.run_turns([first, ("오후 5시", dict(NEXT, time_text="오후 5시"))])[1]
+        self.assertEqual(self.start_of(changed), spot(27, 17))
+        results = self.run_turns([first, ("음 잠깐만", NEXT), ("오후", dict(NEXT, time_text="오후"))])
+        self.assertEqual((results[1]["proposed_action"], results[1]["missing_fields"]), (None, ["time"]))
+        self.assertIn("오전인지 오후인지", results[1]["answer"])
+        self.assertEqual(self.start_of(results[2]), spot(27, 16))
+        for turns in ([first, ("오후에 아무 때나", dict(NEXT, time_text="오후", delegate_choice=True))],
+                      [("모레 오후에 산책 등록해 줘", dict(NEW, title="산책", date_text="모레", time_text="오후"))]):
+            self.assertIn(self.start_of(self.run_turns(turns)[-1])[11:13], ("13", "14", "15"))
+
+    def test_F0408_day_and_time_in_one_slot(self):
+        """F04-08 모델이 날짜와 시각을 한 칸에 적어도 둘 다 쓴다(등록·변경). 정정 표현('금요일 말고')은 나누지 않는다"""
+        for slots in (dict(date_text="모레 오후 3시"), dict(time_text="모레 오후 3시"), dict(date_text="모레", time_text="오후 3시")):
+            with self.subTest(create=slots):
+                result = self.run_turns([("모레 오후 3시에 산책 등록해 줘", dict(NEW, title="산책", **slots))])[0]
+                self.assertEqual(self.start_of(result), spot(27, 15), result["answer"])
+        for slots in (dict(new_date_text="금요일 오후 5시"), dict(new_time_text="금요일 오후 5시"),
+                      dict(new_date_text="금요일", new_time_text="오후 5시")):
+            with self.subTest(update=slots):
+                result = self.run_turns([("시장을 금요일 오후 5시로 바꿔 줘", dict(MOVE, target_text="시장", **slots))])[0]
+                self.assertEqual(self.start_of(result), spot(27, 17), result["answer"])
+        only_day = self.run_turns([("시장을 금요일로 옮겨 줘", dict(MOVE, target_text="시장", new_date_text="금요일"))])[0]
+        self.assertEqual(self.start_of(only_day), spot(27, 14))
+        only_time = self.run_turns([("시장을 오후 5시로 바꿔 줘", dict(MOVE, target_text="시장", new_time_text="오후 5시"))])[0]
+        self.assertEqual(self.start_of(only_time), spot(26, 17))
+
+    def test_F0409_update_soon_and_date_question(self):
+        """F04-09 변경에서도 '이따 오후 6시로'는 오늘이고, 모호한 날짜를 되묻는 동안 새로 말한 시각을 잃지 않는다.
+        '이따 오후 2시 시장 일정'처럼 대상을 가리키는 시각은 새 시각으로 쓰지 않는다"""
+        for slots in (dict(new_time_text="오후 6시"), dict(new_time_text="이따 오후 6시"), dict(new_date_text="이따", new_time_text="오후 6시")):
+            with self.subTest(slots=slots):
+                result = self.run_turns([("시장 일정 이따 오후 6시로 바꿔 줘", dict(MOVE, target_text="시장", **slots))])[0]
+                self.assertEqual(self.start_of(result), spot(25, 18), result["answer"])
+        past = self.run_turns([("시장 일정 이따 오전 9시로 바꿔 줘", dict(MOVE, target_text="시장", new_time_text="오전 9시"))])[0]
+        self.assertIsNone(past["proposed_action"], past["answer"])
+        target = self.run_turns([("이따 오후 2시 시장 일정 바꿔 줘", dict(MOVE, target_text="시장", time_text="오후 2시"))])[0]
+        self.assertIsNone(target["proposed_action"], target["answer"])
+        first = ("시장을 오늘 내일 오후 6시로 바꿔 줘", dict(MOVE, target_text="시장", new_date_text="오늘 내일", new_time_text="오후 6시"))
+        for text, guess, expected in (("모레", dict(MOVE_NEXT, new_date_text="모레"), spot(27, 18)), ("모레", MOVE_NEXT, spot(27, 18)),
+                                      ("모레 오후 5시", dict(MOVE_NEXT, date_text="모레", time_text="오후 5시"), spot(27, 17))):
+            with self.subTest(text=text, model=guess):
+                results = self.run_turns([first, (text, guess)])
+                self.assertEqual(results[0]["missing_fields"], ["date"])
+                self.assertEqual(self.start_of(results[1]), expected, results[1]["answer"])
+
+    def test_F0411_refused_time_is_not_used(self):
+        """F04-11 시각 질문에 '오후 4시는 안 돼·싫어·말고·못 가·글쎄'라고 하면(모델이 값을 비웠을 때) 그 시각의 카드를 만들지 않고 다시 묻는다.
+        '아니 오후 4시'처럼 거절 뒤에 말한 시각과 '오후 4시쯤이 좋겠어'는 그대로 쓴다"""
+        walk = ("모레 산책 등록해 줘", dict(NEW, title="산책", date_text="모레"))
+        for first, follow in ((walk, NEXT), (ASK_TIME, MOVE_NEXT)):
+            for guess in (follow, {"operation": "other"}):
+                for text in ("오후 4시는 안 돼", "오후 4시는 싫어", "오후 4시 말고", "오후 4시엔 못 가", "오후 4시는 아니야", "글쎄 오후 4시는 모르겠어"):
+                    with self.subTest(first=first[0], model=guess["operation"], text=text):
+                        result = self.run_turns([first, (text, guess)])[1]
+                        # 다시 묻거나('4시엔'처럼 시각으로 읽지 못해) A로 넘겨도, 카드는 없고 시각 질문은 남아 있어야 한다.
+                        self.assertIsNone(result["proposed_action"], result["answer"])
+                        self.assertEqual(result["conversation_state"]["draft"]["awaiting"], "time")
+                        self.assertIsNone(result["conversation_state"]["draft"]["time"])
+            # 시장 일정(14~15시)을 16시로 옮기면 복지관 방문과 겹쳐 다른 시각을 권하므로, 변경은 18시로 확인한다.
+            hour = 16 if follow is NEXT else 18
+            for text in ("오후 {}시", "아니 오후 {}시", "오후 {}시쯤이 좋겠어"):
+                with self.subTest(first=first[0], accepted=text):
+                    result = self.run_turns([first, (text.format(hour - 12), follow)])[1]
+                    self.assertEqual(self.start_of(result), spot(27 if follow is NEXT else 26, hour), result["answer"])
+
+    def test_F0410_graph_soon_create_needs_one_turn(self):
+        """F04-10 그래프 전체: 사용자가 실제로 겪은 문장이 되묻지 않고 카드가 되며, 승인 버튼을 누르기 전에는 저장되지 않는다"""
+        self.use(ts.ScheduleLLM(understanding={SOON_SAY: tod.u(intent="schedule_create")},
+                                schedule={SOON_SAY: dict(NEW, title="시장 갈", time_text="이따 오후 4시")}))
+        graph, before = self.graph(), self.raw()
+        card = self.say(graph, SOON_SAY)["pending"]
+        self.assertEqual((card or {}).get("type"), "create_schedule")
+        self.assertEqual(self.raw(), before)
+        sg.press_button(graph, self.thread, "approve", card["action_id"])
+        saved = ts.item_of(self.doc(), "시장")
+        self.assertEqual((saved["title"], saved["start_at"]), ("시장", spot(25, 16)))
+
+
+# %% BUG-05: '시장 갈'·'병원 갈려는데'처럼 문장이 중간에서 잘린 일정 이름
+# 핵심 요약: 발화 근거를 확인한 뒤 이름 끝에 남은 '가다·하다' 표현만 떼고, 자연스러운 이름이 남지 않으면 추측하지 않고 이름을 묻는다.
+TIDY_TITLES = (                    # (발화 속 표현, 모델이 낸 이름, 저장할 이름)
+    ("시장 갈 건데", "시장 갈", "시장"), ("병원 갈려는데", "병원 갈려는데", "병원"), ("병원 가려고 하는데", "병원 가려고", "병원"),
+    ("시장 가는 거", "시장 가는", "시장"), ("시장 가는 거", "시장 가는 거", "시장"), ("시장에 갈 건데", "시장에 갈 건데", "시장"),
+    ("친구 집으로 갈 거야", "친구 집으로 갈 거야", "친구 집"), ("복지관 다녀올 거야", "복지관 다녀올", "복지관"), ("병원 가야 해", "병원 가야 해", "병원"),
+    ("산책할 거야", "산책할", "산책"), ("산책할 거야", "산책할 거야", "산책"), ("운동하려고", "운동하려고", "운동"), ("청소를 할 예정이야", "청소를 할", "청소"),
+    ("시장 갈 건데 일정", "시장 갈 건데 일정", "시장"), ("친구 만나기로 했어", "친구 만나기로", "친구 만나기"), ("절 갈 건데", "절 갈", "절"),
+)
+KEPT_TITLES = (                    # 그대로 두어야 하는 이름
+    "공항 갈 준비", "시장 가기", "시장 장보기", "병원 예약", "친구 만나기", "약 먹기", "아들 가족 모임", "국수 가게 모임", "가요 교실", "젓갈 사기", "젓갈",
+    "갈비탕 먹기", "할머니 생신", "가족 역할", "종로 구경", "노래 교실", "손주 생일", "마을 회관", "병원", "약속", "등산 가방", "할 일 정리",
+    "복지관 방문", "학교 앞 가게", "트로트 가요",
+)
+INCOMPLETE_TITLES = (              # 떼어 낼 수 없어 이름을 다시 물어야 하는 표현: (발화 속 표현, 모델이 낸 이름)
+    ("갈 건데", "갈 건데"), ("친구 만날 거야", "친구 만날"), ("친구 만날 거야", "친구 만날 거야"), ("약 먹을 건데", "약 먹을"),
+    ("친구 만나러 갈 건데", "친구 만나러 갈"), ("친구 만나려고", "친구 만나려고"),
+)
+
+
+class F05_Title(FindingCase):
+
+    def create(self, said: str, title: str) -> dict[str, Any]:
+        """'모레 오후 3시에 … 등록해 줘'를 모델이 title로 이해했을 때의 결과"""
+        return self.run_turns([(f"모레 오후 3시에 {said} 등록해 줘", dict(NEW, title=title, date_text="모레", time_text="오후 3시"))])[0]
+
+    def test_F0501_trailing_verb_is_removed(self):
+        """F05-01 이름 끝의 '갈·가는 거·갈려는데·할 거야' 등을 떼고 사용자가 말한 이름만 카드에 쓴다"""
+        for said, title, expected in TIDY_TITLES:
+            with self.subTest(said=said, model=title):
+                result = self.create(said, title)
+                after = (result["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+                self.assertEqual((after.get("title"), after.get("start_at")), (expected, spot(27, 15)), result["answer"])
+
+    def test_F0502_complete_titles_are_unchanged(self):
+        """F05-02 완성된 이름('공항 갈 준비'·'시장 가기'·'아들 가족 모임'·'젓갈' 등)은 바꾸지 않는다"""
+        for title in KEPT_TITLES:
+            with self.subTest(title=title):
+                result = self.create(title, title)
+                after = (result["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+                self.assertEqual(after.get("title"), title, result["answer"])
+
+    def test_F0503_incomplete_title_is_asked_once_with_values_kept(self):
+        """F05-03 자연스러운 이름이 남지 않으면 카드 대신 이름을 예시와 함께 묻고, 이름을 답하면 앞서 말한 날짜·시각으로 카드를 만든다"""
+        for said, title in INCOMPLETE_TITLES:
+            with self.subTest(said=said, model=title):
+                first = (f"모레 오후 3시에 {said} 등록해 줘", dict(NEW, title=title, date_text="모레", time_text="오후 3시"))
+                results = self.run_turns([first, ("친구 만나기", dict(NEXT, title="친구 만나기"))])
+                self.assertEqual((results[0]["proposed_action"], results[0]["missing_fields"]), (None, ["title"]), results[0]["answer"])
+                self.assertIn("예:", results[0]["answer"])
+                after = (results[1]["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+                self.assertEqual((after.get("title"), after.get("start_at")), ("친구 만나기", spot(27, 15)), results[1]["answer"])
+        answered = self.run_turns([("모레 오후 3시에 일정 등록해 줘", dict(NEW, date_text="모레", time_text="오후 3시")),
+                                   ("시장 갈 거야", dict(NEXT, title="시장 갈"))])
+        self.assertEqual(answered[1]["proposed_action"]["payload"]["after"]["title"], "시장")
+
+    def test_F0504_same_title_after_tidying_keeps_the_draft(self):
+        """F05-04 정리한 이름끼리 비교해, 대답 턴에 모델이 '시장 갈'을 다시 내도(대답 표시가 없어도) 새 요청으로 보지 않는다.
+        다른 이름의 새 요청('병원 가기')은 기존처럼 앞 값을 이어 쓰지 않는다"""
+        first = ("오후 4시에 시장 갈 건데 일정 등록해줘", dict(NEW, title="시장 갈", time_text="오후 4시"))
+        for guess in (dict(NEW, title="시장 갈", date_text="오늘"), dict(NEW, title="시장", date_text="오늘"), dict(NEXT, title="시장 갈 건데")):
+            with self.subTest(model=guess):
+                results = self.run_turns([first, ("오늘", guess)])
+                after = (results[1]["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+                self.assertEqual((after.get("title"), after.get("start_at")), ("시장", spot(25, 16)), results[1]["answer"])
+        other = self.run_turns([first, ("내일 병원 가는 거 등록해 줘", dict(NEW, title="병원 가기", date_text="내일"))])[1]
+        self.assertEqual((other["proposed_action"], other["missing_fields"]), (None, ["title"]))
+
+
 if __name__ == "__main__":
     unittest.main()
