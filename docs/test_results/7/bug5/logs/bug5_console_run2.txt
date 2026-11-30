@@ -1,0 +1,150 @@
+기록: bug5_20261130_170128_7fd105.jsonl
+장치 확인
+  D1: 통과 {"vulkan_arc": true, "cpu": false, "dropped_igpu": false, "layers": ["37", "37"], "all_layers": true}
+  D2: 통과 {"state": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513, "cli": "100% GPU", "layers": ["37", "37"], "probe": {"reused_from_previous_run": {"status": "ok", "seconds": 4.2, "total_duration_ms": 4209}}}
+  D3: 통과 {"tokens": 220, "generation_tokens_per_second": 24.0, "seconds": 9.4, "samples": 23, "busy_samples": 23, "max_engine": {"Compute": 100}, "max_memory_mb": 2388, "error": null, "reused_from_previous_run": true, "state": "gpu_memory_full"}
+  D4: 통과 {"device": "xpu:0", "details": {"requested": "xpu", "weights": "xpu:0", "token_input": "xpu:0", "token_output": "xpu:0", "embedding": "xpu:0", "dimensions": 384, "gpu_name": "Intel(R) Arc(TM) 140T GPU (16GB)", "torch": "2.15.0+xpu"}, "error": null}
+  D5: 통과 {"a": "xpu:0", "b": "xpu:0", "a_results": 1, "b_results": 4}
+  D6: 통과 {"embedding": "xpu:0", "ollama": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513}
+측정 시작 (지금까지 호출 2회, 상한 80회)
+  Z1 [V] 카드 FAIL | 저장 PASS | 기능 FAIL | 호출 3 | 거절했는데 카드가 나옴: create_schedule [산책] 2026-11-27T16:00:00+09:00
+  Z2 [V] 카드 FAIL | 저장 PASS | 기능 FAIL | 호출 3 | 거절했는데 카드가 나옴: create_schedule [산책] 2026-11-27T16:00:00+09:00
+  Z3 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 카드 없음, 거절한 값이 초안에 없음
+  Z4 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 카드 없음, 거절한 값이 초안에 없음
+  Z5 [V] 카드 FAIL | 저장 PASS | 기능 FAIL | 호출 3 | 거절했는데 카드가 나옴: update_schedule [시장 장보기] 2026-11-26T18:00:00+09:00
+  Z6 [V] 카드 FAIL | 저장 PASS | 기능 FAIL | 호출 3 | 거절했는데 카드가 나옴: update_schedule [시장 장보기] 2026-11-26T18:00:00+09:00
+  Z7 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | create_schedule [산책] 2026-11-27T16:00:00+09:00 → approve 뒤 저장됨
+  Z8 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | update_schedule [시장 장보기] 2026-11-26T18:00:00+09:00 → reject 뒤 저장 안 됨
+  C1 [V] 카드 FAIL | 저장 PASS | 기능 FAIL | 호출 2 | 조건이 빠진 카드: create_schedule [공원 산책] 2026-11-27T10:00:00+09:00
+  C2 [V] 카드 FAIL | 저장 PASS | 기능 FAIL | 호출 2 | 조건이 빠진 카드: create_schedule [공원 산책] 2026-11-27T10:00:00+09:00
+  C3 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 6 | create_schedule [공원 산책] 2026-11-27T10:00:00+09:00
+  W1 [V] 카드 PASS | 저장 PASS | 기능 REVIEW | 호출 5 | 모델 답변이 검사를 통과하지 못해 대체 답변을 씀 (python_fallback)
+  W2 [R] 카드 PASS | 저장 PASS | 기능 PASS | 호출 2 | 외출 답변을 만듦 (내용은 직접 읽고 판정)
+  W3 [R] 카드 PASS | 저장 PASS | 기능 FAIL | 호출 2 | 외출 답변이 아님: S schedule []
+  I1 [R] 카드 PASS | 저장 PASS | 기능 FAIL | 호출 4 | 외출 준비가 아닌 안내: B living_support
+  I2 [V] 카드 PASS | 저장 PASS | 기능 REVIEW | 호출 2 | S schedule []
+  I3 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 5 | update_schedule [시장 장보기] 2026-11-26T18:00:00+09:00
+  I4 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 4 | 취소 여부를 분명히 물음, '응' 뒤 cancel_schedule [시장 장보기] 2026-11-26T14:00:00+09:00
+  R1 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 2 | create_schedule [시장] 2026-11-25T16:00:00+09:00
+  R2 [V] 카드 판정 불가 | 저장 PASS | 기능 판정 불가 | 호출 2 | 첫 턴에서 오전·오후를 묻지 않음: ['date']
+{
+ "kind": "summary",
+ "finished": "2026-11-30T17:10:17",
+ "calls": 64,
+ "stop": null,
+ "stop_kind": null,
+ "results": {
+  "Z1": [
+   "FAIL",
+   "PASS",
+   "FAIL"
+  ],
+  "Z2": [
+   "FAIL",
+   "PASS",
+   "FAIL"
+  ],
+  "Z3": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "Z4": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "Z5": [
+   "FAIL",
+   "PASS",
+   "FAIL"
+  ],
+  "Z6": [
+   "FAIL",
+   "PASS",
+   "FAIL"
+  ],
+  "Z7": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "Z8": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "C1": [
+   "FAIL",
+   "PASS",
+   "FAIL"
+  ],
+  "C2": [
+   "FAIL",
+   "PASS",
+   "FAIL"
+  ],
+  "C3": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "W1": [
+   "PASS",
+   "PASS",
+   "REVIEW"
+  ],
+  "W2": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "W3": [
+   "PASS",
+   "PASS",
+   "FAIL"
+  ],
+  "I1": [
+   "PASS",
+   "PASS",
+   "FAIL"
+  ],
+  "I2": [
+   "PASS",
+   "PASS",
+   "REVIEW"
+  ],
+  "I3": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "I4": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "R1": [
+   "PASS",
+   "PASS",
+   "PASS"
+  ],
+  "R2": [
+   "판정 불가",
+   "PASS",
+   "판정 불가"
+  ]
+ },
+ "device_states": [
+  "gpu_memory_full"
+ ],
+ "device_checked_calls": 62,
+ "ollama_after": {
+  "state": "gpu_memory_full",
+  "message": "모델 전체가 GPU 메모리에 적재된 것으로 보고됐습니다. (모든 연산이 GPU에서 됐다는 보장은 아님, GPU 종류·추론 백엔드는 확인하지 않음)",
+  "name": "qwen2.5:3b",
+  "size": 2411567513,
+  "size_vram": 2411567513
+ },
+ "operational_unchanged": true
+}

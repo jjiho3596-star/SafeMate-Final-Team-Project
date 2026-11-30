@@ -1,8 +1,11 @@
 # SafeMate A·B기능 공통 인터페이스 명세서
 
-- 기준일: 2026-11-29 (6단계 B기능 통합 반영. 5단계 일정 기능·장치 자동 선택·실제 환경 측정 포함)
+- 기준일: 2026-11-30 (7단계 Gradio 화면의 실제 구조 반영. 6단계 B기능 통합, 5단계 일정 기능·장치 자동 선택·실제 환경 측정 포함)
 - 기준 코드: `feature/outing` 6단계 커밋(B 통합은 3.11), 5단계 `3b34ee8`(운영 코드·측정 도구)·`8fe0fd4`(실행 환경 파일)
-- **이번 개정(6단계 B 통합)에서 고친 곳**
+- **이번 개정(7단계 화면)에서 고친 곳**: 화면의 구현 상태와 실제 실행 구조만 고쳤습니다.
+  - 머리말 함수 표의 7단계, 3장 상태 표, 3.6, 3.11의 화면 설명 2곳, 4.4의 화면 관련 항목 3개
+  - **1장, 2장, 공개 함수, 반환 규격, 승인 규칙은 바꾸지 않았습니다.**
+- **이전 개정(6단계 B 통합)에서 고친 곳**
   - **2장 본문: 바꾸지 않았습니다.** 팀원 구현이 2장 계약을 지켰고, 6단계 보완은 계약 안에서 했습니다.
     - 공개 함수 3개의 시그니처·반환 키는 그대로입니다.
     - 근거·상태에는 선택 키만 더했습니다.
@@ -49,7 +52,7 @@ B기능 담당자는 **2장만 AI에게 전달해도** 상담 함수와 모의 �
 | 4단계 공통 | `build_graph()`, `send_message()`, `press_button()`, `end_consultation()`, `runtime_report()` 등 (LangGraph 그래프, 승인·거절 처리) | [구현됨] (3장) | 통합 담당 |
 | 5단계 일정 | `run_schedule_request()`(일정 상담), `ScheduleStore`(JSON 저장소), `apply_schedule_action()`·`apply_outing_change()`(승인 후 저장), `link_outing_proposal()`(A 제안 → 일정 연결) | [구현됨] (3.7·3.10) | 통합 담당 |
 | 5단계 장치 | `select_embedding_device()`, `select_torch_device()`, `ollama_report()` (CUDA → XPU → CPU 자동 선택, Ollama 추론 장치 별도 보고) | [구현됨] (3.6·3.10) | 통합 담당 |
-| 7단계 | Gradio 화면 | [제안] (3.6). 같은 앱 함수를 쓰는 콘솔 실행기 `run_safemate.py`는 [구현됨](6단계 B 연결) | 통합 담당 |
+| 7단계 | Gradio 화면 `app.py` (화면 `.venv-ui` ↔ 파이프 ↔ 백엔드 `.venv-xpu`) | [구현됨] (3.6). 콘솔 실행기 `run_safemate.py`도 그대로 쓸 수 있음 | 통합 담당 |
 
 ---
 
@@ -665,7 +668,7 @@ def check_living_result(result: dict) -> None:
 | 절 | 상태 | 코드 |
 |---|---|---|
 | 3.1~3.6 공통 State·노드·분기·승인·독립 설정·앱 함수 | **[구현됨]** | `safemate_graph.py`, 테스트 `test_safemate_graph.py`(4단계 `4a2338e`), 일정 연결 `test_schedule.py`(5-4 `e11b2e1`), 장치 자동 선택(5-5 `b944135`) |
-| 3.6 중 Gradio 화면 자체 | [제안] (6단계) | 없음. 화면은 3.6의 앱 함수만 부르면 됨. 같은 앱 함수를 쓰는 콘솔 실행기 `run_safemate.py`는 있음 |
+| 3.6 중 Gradio 화면 자체 | **[구현됨]** (7단계) | 화면 `app.py`·`safemate_ui.py`·`ui_client.py`, 백엔드 `ui_backend.py`·`ui_session.py`. 테스트 `test_ui_session.py`·`test_safemate_ui.py` |
 | 3.7 A 제안의 일정 연결과 `apply_outing_change()` | **[구현됨]** (5단계) | `schedule_service.link_outing_proposal()`·`apply_outing_change()` |
 | 3.10 일정 기능 계약 | **[구현됨]** (5단계) | `schedule_agent.py`, `schedule_service.py`, `schedule_store.py` |
 
@@ -868,7 +871,7 @@ build_graph(*, a_runner=run_outing_decision, a_device=None, a_index=None,
 
 | 함수 | 하는 일 |
 |---|---|
-| `new_thread_id()` | 세션마다 새 대화방 id (Gradio `gr.State`에 보관) |
+| `new_thread_id()` | 새 대화방 id. (7단계) 백엔드의 세션이 보관하며 화면에는 보내지 않음 |
 | `send_message(graph, thread_id, text)` | 발화 처리. 승인 대기 중이면 이전 제안을 먼저 취소 |
 | `press_button(graph, thread_id, decision, action_id)` | 승인·거절 버튼. 3.4의 1차 검사 후 재개 |
 | `end_consultation(graph, thread_id)` | '상담 끝내기' 버튼 |
@@ -890,17 +893,21 @@ build_graph(*, a_runner=run_outing_decision, a_device=None, a_index=None,
 - `evidence`: `to_common_view()`가 A의 `official_guidance`(키 `text`)와 B의 `living_evidence`(키 `content`)를 같은 모양 `{content, title, publisher, url, pdf_page}`로 맞춥니다.
 - `GraphRecursionError`나 예상하지 못한 오류가 나면 예외를 밖으로 던지지 않고 안내 문장을 돌려줍니다.
 
-**Gradio 화면** [제안, 6단계]
+**Gradio 화면** [구현됨, 7단계]
 
-- 화면 구성: `gr.Chatbot` + 입력창 + `승인`·`거절` 버튼(`pending`이 있을 때만) + `상담 끝내기` 버튼(`active_feature=="B"`일 때만)
-- 버튼 위에는 `summary`와 `preview`를 보여 줍니다.
-- 화면 본문에는 `answer`(+`notice`)와 `evidence` 출처를 보여 줍니다. `debug`는 개발자용 접이식 패널에만 둡니다.
-- (5단계 갱신) 앱 시작 순서
-  1. `ScheduleStore().ensure_initialized()`
-  2. `build_graph(a_device="auto", schedule_store=store)`. 색인은 첫 공식 수칙 검색 때 선택 장치로 준비됩니다. 미리 준비한 색인을 넘기려면 같은 장치로 만든 것이어야 합니다(3.5).
-  3. `runtime_report(graph, include_ollama=True)`로 장치 상태 확인
-  - 그래프 객체 하나를 모든 세션이 함께 씁니다. 콘솔 실행기 `run_safemate.py`가 같은 순서로 실행합니다.
-- 버튼 연타 같은 동시 요청은 Gradio queue 설정과 함께 6단계에서 검증합니다.
+- **실행 구조**: `.venv-ui`에서 실행하는 `app.py`가 `.venv-xpu`의 `ui_backend.py`를 자식 프로세스로 시작합니다. 두 프로세스는 표준 입출력 파이프(JSON Lines)로 통신하며, 백엔드용 네트워크 포트는 없습니다.
+  - 화면 프로세스는 백엔드 모듈을 import하지 않습니다. `ui_session.py`가 위 앱 함수를 부르고, 그래프·`thread_id`·저장소는 백엔드에만 둡니다.
+- **세션마다 따로 준비**: 세션마다 `create_app()`으로 **그래프를 따로 만들고**, 일정과 B 모의 기록도 세션 폴더에 따로 저장합니다(4단계 제안의 '그래프 하나를 모든 세션이 공유'하는 방식이 아님). 같은 프로세스에서 불러온 임베딩 모델과 색인은 다시 씁니다.
+- **앱 시작**: 시작할 때 `create_app(device, …)`으로 장치, B 색인, Ollama 상태를 한 번 확인합니다. 세션을 만들 때는 이때 정한 장치를 쓰고, Ollama 상태는 다시 확인하지 않습니다.
+- **화면 구성**
+  - 대화와 입력창을 보여 줍니다. `pending`이 있을 때만 승인 카드를, `active_feature=="B"`일 때만 '상담 끝내기'를 보여 줍니다.
+  - 카드에는 `summary`·`preview`와, 카드 데이터에서 정리한 변경 전후·물품·문장을 보여 줍니다. 구조화할 값이 없으면 `preview` 원문을 보여 줍니다.
+  - 근거, 일정, 모의 요청 기록은 정보 패널에서 봅니다. `debug`는 개발자 정보에 허용한 항목만 보여 줍니다.
+- **동시 요청과 승인**: 모든 세션의 변경 작업을 백엔드가 한 줄로 차례대로 처리합니다.
+  - 변경을 접수하기 전에 128비트 1회용 토큰을 비교하고, 승인할 때는 카드의 `action_id`도 비교합니다. 그다음 `press_button()`이 그래프에서 대기 중인 카드를 다시 확인합니다.
+  - 빈 문장과 600자가 넘는 문장은 `send_message()`를 부르기 전에 막아 대기 중인 카드를 유지합니다.
+  - 결과를 확인하지 못한 변경은 자동으로 다시 보내지 않고 '결과 미확인'으로 표시합니다.
+- 콘솔 실행기 `run_safemate.py`는 기존처럼 그래프 하나를 사용합니다. 자세한 설계와 한계는 [7단계 개발 결과 보고서](docs/7단계_개발결과보고서.md)에 있습니다.
 
 ## 3.7 A 외출 제안의 일정 연결과 `apply_outing_change()` [구현됨] (5단계)
 
@@ -1088,7 +1095,7 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 **실행 함수와 기록 경로**
 - `make_living_executor(log_path)`: `execute_living_action`과 같은 처리(검증·승인 확인·`action_id` 중복 방지·잠금·기록)이고, 묶은 경로에만 씁니다.
 - 이 함수는 `SAFEMATE_ACTION_LOG`를 읽지도 바꾸지도 않습니다. 그래서 같은 프로세스의 앱·데모·테스트 기록이 섞이지 않습니다.
-- Gradio 다중 상담: 그래프 하나를 모든 `thread_id`가 함께 쓰고, 앱 하나에 기록 경로도 하나입니다.
+- 앱 하나(`create_app()` 한 번)에서는 그래프 하나를 모든 `thread_id`가 함께 쓰고, 기록 경로도 하나입니다. (7단계) Gradio 화면은 세션마다 앱과 기록 경로를 따로 만듭니다(3.6).
   - 동시 승인은 스레드 잠금과 OS 파일 잠금으로 막습니다.
   - 같은 제안이 두 번 기록되는 것은 `action_id` 멱등성으로 막습니다(8스레드 동시 승인 → 1줄).
 
@@ -1108,7 +1115,7 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
    - report = `runtime_report` + `living_index` 요약
 
 - B 장치를 명시 값으로 넘기는 이유: 그래프의 B `"auto"`(텐서 연산만 확인) 동작을 기존 테스트 DV20이 고정하고 있어서, 그래프는 바꾸지 않고 앱에서 MiniLM 기준으로 장치를 고릅니다.
-- 7단계 Gradio는 `create_app()`으로 준비한 뒤 3.6의 `send_message`·`press_button`·`end_consultation`·`turn_view`만 부르면 됩니다.
+- (7단계) Gradio 화면의 백엔드(`ui_session.py`)는 세션마다 `create_app()`으로 준비합니다. 대화와 승인은 3.6의 `send_message`·`press_button`·`end_consultation`·`turn_view`로 처리하고, 정보 패널은 일정 저장소·모의 기록·그래프 상태를 **읽기만** 합니다.
 
 ---
 
@@ -1169,10 +1176,10 @@ run_schedule_request(request: Any, *, store: ScheduleStore, conversation_state: 
 |---|---|---|
 | ~~B기능 통합~~ | (6단계 완료) 3.11·4.5. `build_graph()` 기본값 `b_runner=None`은 그대로이고, 앱(`create_app`)이 B를 연결 | — |
 | ~~B 실행 함수 멱등성~~ | (6단계 완료) 같은 `action_id` 재실행·8스레드 동시 승인 → 기록 1줄, 실제 Qwen BL1 3/3 | — |
-| Gradio 화면 | 없음(Gradio 미설치). 콘솔 실행기 `run_safemate.py`가 같은 앱 함수로 동작 | 7단계. 설치는 별도 승인. Colab 기본 gradio·gradio-client와 SafeMate 검증 버전(huggingface-hub `<1.0`·pillow `>=13`) 사이의 의존성 경고가 있어, 맞는 gradio 버전을 정해 함께 검증한다([docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)) |
-| 동시 요청(버튼 연타) | 순차 호출만 확인. 일정 저장은 파일 잠금·멱등성으로 보호 | Gradio queue와 함께 검증 |
+| Gradio 화면 | (7단계) 구현 완료(3.6). 패키지 충돌을 피하려고 `.venv-ui`에 Gradio 6.32.0을 따로 설치함. Colab 화면은 만들지 않았음(의존성 경고 기록: [docs/test_results/colab_t4/README.md](docs/test_results/colab_t4/README.md)) | 최종 코드에서 화면과 실제 Qwen을 함께 쓰는 점검, 사용자 직접 점검 7개, 학교 NVIDIA GPU 컴퓨터 등 다른 PC에서 실행 (8단계) |
+| 동시 요청(버튼 연타) | (7단계) 백엔드의 순차 처리, 1회용 토큰, 저장소 중복 방지를 자동 테스트로 확인 | 실제 브라우저에서 연속 클릭(직접 점검 22번)과 응답 대기 중 중복 전송(36번) 확인 |
 | **원격 실행 환경** | Google Colab T4는 5단계 코드로 검증함(4.2). **6단계 통합 결과는 Colab·학교 NVIDIA GPU 컴퓨터·그 밖의 NVIDIA 컴퓨터·CPU 전용 PyTorch 빌드 모두 미검증** | 노트북 8-1·9-1 셀, `safemate_setup.py --ollama-probe --run-tests`로 실측 (8단계) |
-| A→B 연속 LLM 지연 | (6단계) 실측함: 턴 중앙값 5.2초, A 답변 단계 재시도 턴은 최대 49초 (4.5) | 7단계 화면에서 대기 표시 검토 |
+| A→B 연속 LLM 지연 | (6단계) 실측함: 턴 중앙값 5.2초, A 답변 단계 재시도 턴은 최대 49초 (4.5) | (7단계) 화면에 대기 표시와 오래 걸린다는 안내를 추가함. 응답 시간 자체는 남은 과제 |
 | `A_OLLAMA_MODEL`·`B_OLLAMA_MODEL` | 미구현 | B 모델이 정해지면 결정 |
 | 체크포인터 | `InMemorySaver`(프로그램 종료 시 대화 상태 사라짐). 승인한 일정은 JSON 저장소에 영구 저장 | 필요하면 6단계에서 재검토 |
 | LangGraph 참고 | `Command(resume=None)`은 LangGraph 1.2.24 내부에서 오류가 남 | 버튼은 `None`을 보내지 않으므로 영향 없음 |

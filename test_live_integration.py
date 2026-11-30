@@ -1942,6 +1942,7 @@ JSON_TYPES: dict[str, Any] = {"object": dict, "array": list, "string": str, "boo
 STAGE_VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "understanding": od.validate_understanding,
     "schedule_understanding": lambda data: sa.validate_schedule_understanding(data, []),
+    "outing_check": od.validate_outing_check,        # (7단계 BUG 5단계) 외출 질문 재확인 단계
     "schedule_confirm": sa.validate_confirm,         # (5-6 D34 보완) 확인 대답 이해 단계도 운영 검증 함수로 확인
 }
 SCHEMA_ONLY_STAGES = ("answer", "schedule_choice")    # 운영 코드도 스키마(허용 후보 id 포함)로 검사하고, 답변 내용 검증은 따로 기록

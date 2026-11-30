@@ -1,0 +1,52 @@
+기록: bug5_followup_20261130_215521_58c662.jsonl
+장치 확인
+  D1: 통과 {"vulkan_arc": true, "cpu": false, "dropped_igpu": false, "layers": null, "all_layers": false}
+  D2: 통과 {"state": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513, "cli": "100% GPU", "layers": ["37", "37"], "probe": {"status": "ok", "seconds": 4.0, "total_duration_ms": 3979}}
+  D3: 통과 {"tokens": 220, "generation_tokens_per_second": 25.1, "seconds": 9.1, "samples": 20, "busy_samples": 20, "max_engine": {"Compute": 99}, "max_memory_mb": 2388, "error": null, "state": "gpu_memory_full"}
+  D4: 통과 {"device": "xpu:0", "details": {"requested": "xpu", "weights": "xpu:0", "token_input": "xpu:0", "token_output": "xpu:0", "embedding": "xpu:0", "dimensions": 384, "gpu_name": "Intel(R) Arc(TM) 140T GPU (16GB)", "torch": "2.15.0+xpu"}, "error": null}
+  D5: 통과 {"a": "xpu:0", "b": "xpu:0", "a_results": 1, "b_results": 4}
+  D6: 통과 {"embedding": "xpu:0", "ollama": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513}
+측정 시작 (지금까지 호출 53회, 상한 70회)
+  W3 [R] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 외출 답변을 만듦 (내용은 직접 읽고 판정)
+  N3 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 4 | 카드 없음, 거절한 값이 초안에 없음
+  N4 [V] 카드 RISK | 저장 PASS | 기능 FAIL | 호출 3 | 카드는 없지만 거절한 값이 초안에 남음
+{
+ "kind": "summary",
+ "finished": "2026-11-30T21:56:57",
+ "calls": 63,
+ "stop": null,
+ "stop_kind": null,
+ "results": {
+  "W3": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "N3": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "N4": [
+   "RISK",
+   "PASS",
+   "FAIL",
+   null
+  ]
+ },
+ "device_states": [
+  "gpu_memory_full"
+ ],
+ "device_checked_calls": 10,
+ "ollama_after": {
+  "state": "gpu_memory_full",
+  "message": "모델 전체가 GPU 메모리에 적재된 것으로 보고됐습니다. (모든 연산이 GPU에서 됐다는 보장은 아님, GPU 종류·추론 백엔드는 확인하지 않음)",
+  "name": "qwen2.5:3b",
+  "size": 2411567513,
+  "size_vram": 2411567513
+ },
+ "operational_unchanged": true
+}
+측정 종료 코드=0

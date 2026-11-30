@@ -1,0 +1,61 @@
+# SafeMate 7단계 화면(Gradio) 환경의 검증된 정확한 버전 조합 (.venv-ui 전용)
+# 검증: Windows 11 · Python 3.14.6 · pip 26.1.2, 2026-11-30 설치 성공, pip check "No broken requirements found."
+# 만든 방법: .venv-ui\Scripts\python.exe -m pip install -r requirements-ui.txt 후 pip freeze (pip 자체는 제외)
+# 사용: .venv-ui\Scripts\python.exe -m pip install -r requirements-ui.lock.txt
+# 주의: 학교 NVIDIA GPU 컴퓨터(Python 3.11 등)·Google Colab에서는 미검증입니다.
+#       Python 3.13 미만에서는 audioop-lts 줄이 설치되지 않을 수 있으니 requirements-ui.txt를 쓰고 그 환경의 freeze를 따로 기록하세요.
+# 백엔드(.venv-xpu, requirements.txt)에는 설치하지 않습니다.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+audioop-lts==0.2.2
+brotli==1.2.1
+certifi==2026.11.20
+click==8.5.1
+colorama==0.4.6
+fastapi==0.165.0
+filelock==4.3.2
+fsspec==2026.9.0
+gradio==6.32.0
+gradio_client==2.7.2
+groovy==0.1.2
+h11==0.16.0
+hf-gradio==0.4.1
+hf-xet==1.8.0
+httpcore==1.0.9
+httpcore2==2.16.2
+httpx==0.29.0
+httpx2==2.16.2
+huggingface_hub==2.5.0
+idna==3.20
+Jinja2==3.1.6
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+numpy==2.5.5
+opentelemetry-api==1.45.2
+orjson==3.13.0
+packaging==26.4
+pandas==3.1.1
+pillow==13.0.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+pydub==0.25.1
+Pygments==2.21.0
+python-dateutil==4.0.0
+python-multipart==0.0.34
+pytz==2026.6
+PyYAML==6.0.4
+rich==15.0.0
+safehttpx==0.1.7
+semantic-version==2.10.0
+shellingham==1.5.4
+starlette==1.10.0
+tomlkit==0.14.0
+tqdm==4.70.1
+truststore==0.10.5
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+uvicorn==0.55.0

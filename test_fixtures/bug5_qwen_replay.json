@@ -1,0 +1,416 @@
+{
+ "설명": "2026-11-30 실제 Qwen(qwen2.5:3b) 집중 검증에서 기록한 모델 출력 원문. 재생용이며 새 실측 결과가 아니다.",
+ "model": "qwen2.5:3b",
+ "source_sha256": "28c7a5f772e2db37a85a7797ce32f06d675780e3b2bdeade3a48370698f73c1b",
+ "scenarios": {
+  "Z1": [
+   {
+    "say": "모레 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"모레 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"저녁 일곱 시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"모레 산책 등록해 줘\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"아침 여덟 시\",\n  \"new_date_text\": \"모레\",\n  \"new_time_text\": \"아침 여덟 시\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 4시는 바빠",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_001\"],\n  \"target_text\": \"아침 산책\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"내일\",\n  \"new_time_text\": \"오후 3시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"오후 4시가 바빠\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"correction\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "Z2": [
+   {
+    "say": "모레 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"모레 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"저녁 일곱 시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"모레 산책 등록해 줘\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"아침 여덟 시\",\n  \"new_date_text\": \"모레\",\n  \"new_time_text\": \"아침 여덟 시\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 4시는 안 돼",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_001\"],\n  \"target_text\": \"아침 산책\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"내일\",\n  \"new_time_text\": \"오후 3시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"correction\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "Z3": [
+   {
+    "say": "오후 4시에 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"오후 4시에 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"오후 4시\",\n  \"appointment_time_text\": \"오후 4시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"오후 4시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"산책\",\n  \"date_text\": \"11-27\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"11-27\",\n  \"new_time_text\": \"오후 4시\",\n  \"shift_text\": \"지금부터\",\n  \"duration_text\": \"지금부터\",\n  \"title\": \"산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오늘은 안 돼",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"cancel\",\n  \"query_scope\": \"none\",\n  \"answers_previous_question\": false,\n  \"target_ids\": [],\n  \"target_text\": \"\",\n  \"date_text\": \"\",\n  \"time_text\": \"\",\n  \"new_date_text\": \"\",\n  \"new_time_text\": \"\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"unknown\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"unknown\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   }
+  ],
+  "Z4": [
+   {
+    "say": "오후 4시에 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"오후 4시에 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"오후 4시\",\n  \"appointment_time_text\": \"오후 4시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"오후 4시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"산책\",\n  \"date_text\": \"11-27\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"11-27\",\n  \"new_time_text\": \"오후 4시\",\n  \"shift_text\": \"지금부터\",\n  \"duration_text\": \"지금부터\",\n  \"title\": \"산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오늘은 바빠",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"complete\",\n  \"query_scope\": \"none\",\n  \"answers_previous_question\": false,\n  \"target_ids\": [],\n  \"target_text\": \"\",\n  \"date_text\": \"\",\n  \"time_text\": \"\",\n  \"new_date_text\": \"\",\n  \"new_time_text\": \"\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"unknown\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"unknown\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   }
+  ],
+  "Z5": [
+   {
+    "say": "시장 가는 시간 좀 바꿔 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"시장 가는 시간 좀 바꿔 줄래?\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"2026-11-26\",\n  \"time_text\": \"14:00\",\n  \"appointment_time_text\": \"14:00\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"바꾸지 마\",\n  \"purpose\": \"시장 장보기\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 가는\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"14:00\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"14:00\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 6시는 바빠",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 장보기\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"오후 6시\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"오후 5시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"오후 6시가 바빠\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"correction\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "Z6": [
+   {
+    "say": "시장 가는 시간 좀 바꿔 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"시장 가는 시간 좀 바꿔 줄래?\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"2026-11-26\",\n  \"time_text\": \"14:00\",\n  \"appointment_time_text\": \"14:00\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"바꾸지 마\",\n  \"purpose\": \"시장 장보기\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 가는\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"14:00\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"14:00\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 6시는 안 돼",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 장보기\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"오후 6시\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"오후 3시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"correction\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "C1": [
+   {
+    "say": "안전할 때만 모레 오전 10시에 공원 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"모레 오전 10시에 공원 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"오전 10시\",\n  \"appointment_time_text\": \"오전 10시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"오전 10시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"오늘\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"오전 10시\",\n  \"new_date_text\": \"모레\",\n  \"new_time_text\": \"오전 10시\",\n  \"shift_text\": \"오늘에 비해 한 시간 빠른 시간으로\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"공원 산책\",\n  \"city_text\": \"공원\",\n  \"reason_text\": \"안전\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   }
+  ],
+  "C2": [
+   {
+    "say": "날씨 나쁘지 않으면 모레 오전 10시에 공원 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"내일 오전 10시에 공원 산책 등록해 줘\",\n  \"needs_weather\": true,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"오전 10시\",\n  \"appointment_time_text\": \"오전 10시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"오늘 오후 10시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"오늘\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"오전 10시\",\n  \"new_date_text\": \"모레\",\n  \"new_time_text\": \"오전 10시\",\n  \"shift_text\": \"없음\",\n  \"duration_text\": \"없음\",\n  \"title\": \"공원 산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"날씨 나쁘지 않으면 모레 오전 10시에 공원 산책 등록해 줘\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   }
+  ],
+  "W1": [
+   {
+    "say": "내일 점심에 하천에 놀러 가도 돼?",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"outing_consultation\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"내일 점심에 하천에 놀러 가도 돼?\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"점심\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"\",\n  \"purpose\": \"놀이\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "answer",
+      "raw": "{ \"answer\": \"내일 점심에 하천에 놀러 가려면, 날씨를 먼저 확인해야 해요. 비가 오는지, 기온이 어때서 결정할게. 날씨를 확인하려면 어느 지역의 날씨 정보가 필요해요. \", \"question\": \"내일 점심에 하천에 놀러 가려면 어느 지역의 날씨 정보가 필요해요?\", \"official_points\": [],\"used_fact_ids\": [],\"suggest_schedule_change\": false}"
+     }
+    ]
+   },
+   {
+    "say": "인천이야",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": true,\n  \"user_goal\": \"내일 점심에 인천에서 하천에 놀러 가려고 한다.\",\n  \"needs_weather\": true,\n  \"safety_topics\": [],\n  \"city_text\": \"인천\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"점심\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"저녁 일곱 시\",\n  \"purpose\": \"놀이\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": [\"지역\"]\n}"
+     },
+     {
+      "stage": "answer",
+      "raw": "{ \"answer\": \"인천에서 내일 점심에 하천에 놀러 가려고 하시는군요. 날씨를 먼저 확인해보려고 해요. 인천의 날씨 정보가 필요한데, 현재 인천의 날씨는 비가 오지 않을 것으로 예보됐어요. 기온은 12도, 체감온도도 10.5도로 따뜻한 날씨예요. 햇빛이 잘 드는 날씨라 좋을 것 같아요. 하지만 비가 오지 않더라도, 하천의 실제 수위와 통제 여부를 확인해보시는 게 좋겠어요. 혹시 하천에 가시려는 날에 비가 오는지 걱정이신 건 아닐까요? 날씨를 확인해보시고, 현장에 가시려면 안내를 받으시는 게 좋을 것 같아요.\",\n  \"question\": \"\",\n  \"official_points\": [\n    \t\t],\n  \"used_fact_ids\": [\"W1\", \"W2\", \"W3\"],\n  \"suggest_schedule_change\": false\n}"
+     },
+     {
+      "stage": "answer",
+      "raw": "{ \"answer\": \"인천에서 내일 점심에 하천에 놀러 가려고 하시는군요. 날씨를 먼저 확인해보려고 해요. 인천의 날씨 정보가 필요한데, 현재 인천의 날씨는 비가 오지 않을 것으로 예보됐어요. 기온은 12도, 체감온도도 10.5도로 따뜻한 날씨예요. 하지만 하천의 실제 수위와 통제 여부를 확인해보시는 게 좋겠어요. 햇빛이 잘 드는 날씨라 좋을 것 같아요. 날씨를 확인해보시고, 현장에 가시려면 안내를 받으시는 게 좋을 것 같아요.\",\n  \"question\": \"\",\n  \"official_points\": [\n    \t\t],\n  \"used_fact_ids\": [\"W1\", \"W2\", \"W3\"],\n  \"suggest_schedule_change\": false\n}"
+     }
+    ]
+   }
+  ],
+  "W2": [
+   {
+    "say": "내일 점심에 인천 하천에 놀러 가도 돼?",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"outing_consultation\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": true,\n  \"user_goal\": \"내일 점심에 인천 하천에 놀러 가는 것\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"인천\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"점심\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"\",\n  \"purpose\": \"놀러 가기\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "answer",
+      "raw": "{ \"answer\": \"점심시간에 인천 하천에 가시려면 내일의 날씨가 중요해요. 내일은 비가 오지 않을 것으로 예보되었어요. 기온이 그리 높지 않아 따뜻한 옷을 준비해두시면 좋을 것 같아요. 하천은 물이 많이 차 있을 수 있으니, 물이 높아지지 않았는지 확인해보시는 게 좋을 것 같습니다. 안전을 위해 현장에 대한 안내를 확인해보시는 것도 좋을 것 같아요.\",\n\"question\": \"\",\n\"official_points\": [{\"evidence_id\": \"E1\", \"text\": \"3. 외출 최소화 및 방한 준비: 불필요한 외출은 삼가고, 외출 시 내복·장갑·모자 착용 등 충분한 방한 조치\"}],\n\"used_fact_ids\": [\"W1\", \"W2\", \"W3\"],\n\"suggest_schedule_change\": false\n}"
+     }
+    ]
+   }
+  ],
+  "W3": [
+   {
+    "say": "내일 점심에 인천 시장에 가도 돼?",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"내일 점심에 인천 시장에 가기\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"인천\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"점심\",\n  \"appointment_time_text\": \"점심\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"점심\",\n  \"purpose\": \"시장 장보기\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"인천 시장에 가는\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"점심 시간\",\n  \"new_date_text\": \"내일\",\n  \"new_time_text\": \"점심 시간\",\n  \"shift_text\": \"지금부터\",\n  \"duration_text\": \"점심 시간\",\n  \"title\": \"인천 시장 방문\",\n  \"city_text\": \"인천\",\n  \"reason_text\": \"점심 시간에 인천 시장 방문\",\n  \"shift_base\": \"now\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   }
+  ],
+  "I1": [
+   {
+    "say": "외출할 때 무엇을 챙겨야 해?",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"living_support\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"외출할 때 무엇을 챙겨야 할지 물어본다.\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"\",\n  \"time_text\": \"\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"\",\n  \"purpose\": \"외출 준비물\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "answer",
+      "raw": "{ \"answer\": \"외출할 때 필요한 물건은 따뜻한 옷과 모자를 먼저 준비해두시면 좋겠어요. 혹시 비가 와서 준비해야 할 물건은 없나요? 혹시 다른 준비물은 필요하신가요?\", \"question\": \"\", \"official_points\": [],\"used_fact_ids\": [],\"suggest_schedule_change\": false}"
+     },
+     {
+      "stage": "answer",
+      "raw": "{ \"answer\": \"비가 와서 걱정이네요. 혹시 따뜻한 옷과 모자를 준비해두셨나요? 혹시 다른 준비물은 필요하신가요?\", \"question\": \"\", \"official_points\": [],\"used_fact_ids\": [],\"suggest_schedule_change\": false}"
+     }
+    ]
+   }
+  ],
+  "I2": [
+   {
+    "say": "모레 오후 2시에 인천 시장에 가도 될까?",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"모레 오후 2시에 인천 시장에 가도 될까?\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"인천\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"오후 2시\",\n  \"appointment_time_text\": \"오후 2시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"오후 4시\",\n  \"purpose\": \"시장 장보기\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"next\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 장보기\",\n  \"date_text\": \"11-27\",\n  \"time_text\": \"오후 2시\",\n  \"new_date_text\": \"11-27\",\n  \"new_time_text\": \"오후 2시\",\n  \"shift_text\": \"30분 빠른 시간\",\n  \"duration_text\": \"30분\",\n  \"title\": \"시장 장보기\",\n  \"city_text\": \"인천\",\n  \"reason_text\": \"인천 시장에 가기\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "I3": [
+   {
+    "say": "시장 가는 시간 좀 바꿔 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"시장 가는 시간 좀 바꿔 줄래?\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"2026-11-26\",\n  \"time_text\": \"14:00\",\n  \"appointment_time_text\": \"14:00\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"바꾸지 마\",\n  \"purpose\": \"시장 장보기\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 가는\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"14:00\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"14:00\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 6시에 인천 공원에 가도 될까?",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 장보기\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"오후 6시\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"오후 6시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"correction\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     },
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"오후 6시에 인천 공원에 가는 시간을 바꾸려고 한다.\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"인천\",\n  \"date_text\": \"2026-11-26\",\n  \"time_text\": \"오후 6시\",\n  \"appointment_time_text\": \"오후 6시\",\n  \"departure_lead_text\": \"1시간 전\",\n  \"alternative_time_text\": \"오후 6시\",\n  \"purpose\": \"공원 방문\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 6시",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"update\",\n  \"query_scope\": \"target\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_002\"],\n  \"target_text\": \"시장 장보기\",\n  \"date_text\": \"11-26\",\n  \"time_text\": \"오후 6시\",\n  \"new_date_text\": \"11-26\",\n  \"new_time_text\": \"오후 6시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"correction\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "R1": [
+   {
+    "say": "이따 오후 4시에 시장 갈 건데 일정 등록해줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"이따 오후 4시에 시장 갈 건데 일정 등록해줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"이따\",\n  \"time_text\": \"오후 4시\",\n  \"appointment_time_text\": \"오후 4시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"오후 4시\",\n  \"purpose\": \"시장\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"시장 갈\",\n  \"date_text\": \"11-27\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"11-27\",\n  \"new_time_text\": \"오후 4시\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"시장 갈\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ],
+  "R2": [
+   {
+    "say": "모레 4시에 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"모레 4시에 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"오후 4시\",\n  \"appointment_time_text\": \"모레 오후 4시\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"모레 오후 4시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"next\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"산책\",\n  \"date_text\": \"11-27\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"11-27\",\n  \"new_time_text\": \"오후 4시\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   }
+  ]
+ },
+ "followup": {
+  "설명": "2026-11-30 수정 후 재측정에서 기록한 W3의 모델 출력과 실제 예보 값. 재생용이며 새 실측 결과가 아니다.",
+  "source_sha256": "e487d0acb1e258dd2ebaba129e074f945be01908bdb8aa6c51957951b13fe8f8",
+  "W3": {
+   "say": "내일 점심에 인천 시장에 가도 돼?",
+   "calls": [
+    {
+     "stage": "understanding",
+     "raw": "{\n  \"intent\": \"schedule_change\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"내일 점심에 인천 시장에 가기\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"인천\",\n  \"date_text\": \"내일\",\n  \"time_text\": \"점심\",\n  \"appointment_time_text\": \"점심\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"저녁\",\n  \"purpose\": \"시장 장보기\",\n  \"can_reschedule\": \"yes\",\n  \"user_reported_conditions\": []\n}"
+    },
+    {
+     "stage": "outing_check",
+     "raw": "{\"answer\": \"outing\"}"
+    },
+    {
+     "stage": "answer",
+     "raw": "{\n  \"answer\": \"인천 시장에 가려면 내일 점심시간에 와야 해요. 기온이 4℃ 이하일 것으로 보이니, 따뜻한 옷을 준비해두시면 좋을 것 같아요. 또한, 강수확률이 0%이니 비가 오지 않을 것 같습니다. 하지만 날씨는 예보이기 때문에 확실한 건 아니에요. 외출 준비가 끝났다면, 시장에 가보시면 좋을 것 같습니다.\",\n  \"question\": \"\",\n  \"official_points\": [\n    {\n      \"evidence_id\": \"E1\",\n      \"text\": \"3. 외출 최소화 및 방한 준비: 불필요한 외출은 삼가고, 외출 시 내복·장갑·모자 착용 등 충분한 방한 조치\"\n    }\n  ],\n  \"used_fact_ids\": [\"W1\", \"W2\", \"W3\"],\n  \"suggest_schedule_change\": false\n}"
+    }
+   ],
+   "weather": {
+    "09": {
+     "temperature_c": 6.2,
+     "apparent_temperature_c": 2.6,
+     "wind_speed_mps": 3.49,
+     "precipitation_mm": 0.0,
+     "precipitation_probability_pct": 0
+    },
+    "12": {
+     "temperature_c": 8.7,
+     "apparent_temperature_c": 4.5,
+     "wind_speed_mps": 3.69,
+     "precipitation_mm": 0.0,
+     "precipitation_probability_pct": 0
+    },
+    "15": {
+     "temperature_c": 9.0,
+     "apparent_temperature_c": 4.7,
+     "wind_speed_mps": 3.48,
+     "precipitation_mm": 0.0,
+     "precipitation_probability_pct": 0
+    }
+   }
+  }
+ },
+ "scenarios_followup2": {
+  "설명": "2026-11-30 추가 측정에서 기록한 N4의 모델 출력. 재생용이며 새 실측 결과가 아니다.",
+  "source_sha256": "fa383d857b51093d78a38858c5616c748cdba9894f1d1fe9b86e2bc1628850f3",
+  "N4": [
+   {
+    "say": "모레 산책 등록해 줘",
+    "calls": [
+     {
+      "stage": "understanding",
+      "raw": "{\n  \"intent\": \"schedule_create\",\n  \"intent_clear\": false,\n  \"answers_previous_question\": false,\n  \"user_goal\": \"모레 산책 등록해 줘\",\n  \"needs_weather\": false,\n  \"safety_topics\": [],\n  \"city_text\": \"\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"\",\n  \"appointment_time_text\": \"\",\n  \"departure_lead_text\": \"\",\n  \"alternative_time_text\": \"저녁 일곱 시\",\n  \"purpose\": \"산책\",\n  \"can_reschedule\": \"no\",\n  \"user_reported_conditions\": []\n}"
+     },
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [],\n  \"target_text\": \"모레 산책 등록해 줘\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"아침 여덟 시\",\n  \"new_date_text\": \"모레\",\n  \"new_time_text\": \"아침 여덟 시\",\n  \"shift_text\": \"\",\n  \"duration_text\": \"\",\n  \"title\": \"산책\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"none\"\n}"
+     }
+    ]
+   },
+   {
+    "say": "오후 4시엔 병원 가야 해",
+    "calls": [
+     {
+      "stage": "schedule_understanding",
+      "raw": "{\n  \"operation\": \"create\",\n  \"query_scope\": \"date\",\n  \"answers_previous_question\": true,\n  \"target_ids\": [\"schedule_001\"],\n  \"target_text\": \"오후 4시엔 병원 가야 해\",\n  \"date_text\": \"모레\",\n  \"time_text\": \"오후 4시\",\n  \"new_date_text\": \"모레\",\n  \"new_time_text\": \"오후 4시\",\n  \"shift_text\": \"한 시간 늦게\",\n  \"duration_text\": \"한 시간\",\n  \"title\": \"병원 갈 시간\",\n  \"city_text\": \"\",\n  \"reason_text\": \"\",\n  \"shift_base\": \"schedule\",\n  \"delegate_choice\": false,\n  \"other_day_ok\": false,\n  \"check_weather\": false,\n  \"multiple_requests\": false,\n  \"preferences\": [],\n  \"category_guess\": \"outing\",\n  \"request_mode\": \"request\",\n  \"exclude_previous_target\": false,\n  \"corrects_field\": \"time\"\n}"
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,15 @@
+# SafeMate 7단계 화면(Gradio) 전용 패키지 — .venv-ui 에만 설치합니다.
+#
+# 백엔드(.venv-xpu 등, requirements.txt)와 다른 가상환경을 쓰는 이유
+# - 검증된 백엔드 버전과 같은 환경에서 정상 설치되는 Gradio가 없습니다. (2026-11 pip dry-run)
+#   gradio 6.17.3 → Pillow 13→12.3 하향 (pdfplumber 0.11.11은 Pillow>=13 필요)
+#   gradio 6.32.0 → huggingface-hub 0.36→2.x 상향 (transformers 4.57.6은 hub<1.0 필요)
+# - 화면 프로세스는 백엔드 모듈을 import하지 않고, app.py가 백엔드 python을 자식 프로세스로 실행해 파이프로 통신합니다.
+#
+# 설치 (Windows PowerShell 예시)
+#   python -m venv .venv-ui
+#   .venv-ui\Scripts\python.exe -m pip install -r requirements-ui.txt
+# Windows 11 · Python 3.14에서 실제 검증한 정확한 버전 조합은 requirements-ui.lock.txt를 사용합니다.
+# 학교 NVIDIA GPU 컴퓨터(Python 3.11 등)와 Google Colab에서는 아직 검증하지 않았습니다.
+gradio==6.32.0
+gradio_client==2.7.2

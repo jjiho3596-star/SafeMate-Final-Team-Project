@@ -124,7 +124,7 @@ OFFICIAL_WORDS = r"질병관리청|행정안전부|기상청|자연재난과|뉴
 PROHIBIT_WORDS = (r"마(?:세요|십시오|시고)|말(?:\s*것|아야)|않(?:습니다|아야|기(?!\s*때문))|자제|삼가|금지|멀리|"
                   r"(?<!대)피(?:하(?:세요|고|기|며|시|십시오|도록)|해야|합니다)")
 CAUTION_WORDS = PROHIBIT_WORDS + r"|않|지\s*말|안\s*(?:가|하|돼|되|좋|나가)|피하|피해|위험|조심|주의|대피|줄이|최소|그만|미루|천천히|우회"
-PERMIT_STRONG = (r"(?:도|면)\s*(?:돼|되|괜찮)|괜찮|문제\s*없|안전(?:해|합)|(?<![가-힣])[가와]요|다녀오|"
+PERMIT_STRONG = (r"(?:도|면)\s*(?:돼|되|됩|괜찮)|(?:셔|가|와|해)도\s*좋(?:아|습|을|겠)|괜찮|문제\s*없|안전(?:해|합)|(?<![가-힣])[가와]요|다녀오|"
                  r"(?<![가-힣])가(?:세요|셔요|십시오)")
 PERMIT_WORDS = PERMIT_STRONG + r"|세요|십시오|좋(?:아요|습니다|겠어요)"
 TARGET_GENERIC = {"주변", "근처", "지역", "위험", "외출", "이동", "경우", "시간", "활동", "가장", "특히", "불필", "충분",
@@ -165,6 +165,11 @@ NUMBER_LABEL_RE = re.compile(r"(체감\s*온도|체감)|(강수\s*확률|비\s*(
 LABEL_FIELDS = ("apparent_temperature_c", "precipitation_probability_pct", "precipitation_mm", "wind_speed_mps", "temperature_c")
 UNIT_OF_FIELD = {"temperature_c": "temp", "apparent_temperature_c": "temp", "precipitation_mm": "mm",
                  "precipitation_probability_pct": "pct", "wind_speed_mps": "wind"}
+# (7단계 BUG 5단계) 숫자 바로 앞뒤가 '차이는 4도'·'4도 (더) 낮아요'처럼 두 값의 차이를 말하는지 본다. '4도로 낮아요'·'4도 이하'는 실제 값이다.
+DIFFERENCE_BEFORE = re.compile(r"(?:차이|일교차|기온차)[가는은]?\s*(?:약|대략|최대)?\s*$")
+DIFFERENCE_AFTER = re.compile(
+    r"\s*(?:포인트|p)?\s*(?:정도|가량|쯤|만큼)?\s*(?:이?나)?\s*"
+    r"(?:차이|더\s*[가-힣]|낮[아습지게]|높[아습지게]|떨어|올라|오르|내려|내리|줄어|늘어|적[어습지게]|많[아습지게])")
 # 공식 문서 속 숫자('33도 이상이면')는 기준을 말하는 문장에서만 쓸 수 있고, 예보처럼(오늘·내일·저녁…) 말하면 안 된다.
 FORECAST_CUE = r"예보|오늘|내일|모레|지금|현재|이따|아침|점심|저녁|밤|오전|오후|새벽|(?<![가-힣])낮"
 THRESHOLD_CUE = r"이상|이하|넘|미만|초과|[가-힣]면(?:\s|$|,)|때|경우|기준"
@@ -188,6 +193,64 @@ PURPOSE_CUE = r"무슨\s*일로|어떤\s*일로|무엇을?\s*하러|뭐\s*하러
 RAIN_LIKELY_PCT = 50
 NEGATION = r"않|없|(?<![가-힣])안\s*(?:와|오|옵|내|불)|아니|(?:가능성|확률)[이은도]?\s*(?:매우\s*|아주\s*)?(?:낮|적)"
 METRO_NAMES = r"서울|부산|대구|인천|광주|대전|울산|세종"
+
+# 10. (7단계 BUG-01) 하천·계곡 같은 물가의 외출. SafeMate는 수위·상류 강수·출입 통제를 조회하지 않는다.
+# 비 예보가 없다는 이유로 물가에 가도 된다고 하거나, 조회하지 않은 상태를 사실처럼 말하는 대표적인 형태만 찾는다.
+# WATERSIDE      : 물가를 나타내는 말 (개천절·강변역·강변북로, 물건값 '물가', '하천 말고 공원'은 해당하지 않음)
+# WATERSIDE_NOTE : 확인하지 못한 항목 안내. limitations에 넣어 답변 LLM에 알리고, Python이 최종 답변에도 그대로 붙인다.
+# WATER_PERMIT   : 가도 된다고 허락·권유하는 표현 (물가를 묻는 질문의 답이므로 장소 이름이 없는 문장도 본다)
+# WATER_ELSEWHERE: 다른 장소·때를 권하는 말, WATER_CHECK_FIRST: 수위·통제를 먼저 확인하라는 조건 (허락으로 보지 않음)
+# WATER_FACT     : 조회하지 않은 수위·물살·상류·통제 상태를 사실로 말하는 표현
+WATERSIDE = re.compile(r"(?:하천|개천(?!절)|개울|냇가|냇물|계곡|둔치|천변|저수지|강둑|강가|강변(?!역|북로|대로)|"
+                       r"(?<![가-힣])(?:한|낙동|금|영산|섬진)?강(?=에|으로|물|공원))(?!\S*\s*(?:말고|대신|빼고))")
+WATERSIDE_NOTE = ("하천·계곡 같은 물가의 실제 수위, 상류에 내린 비, 출입 통제 여부는 확인하지 못했어요. "
+                  "비 예보가 없어도 물가가 안전하다는 뜻은 아니에요. 가시기 전에 현장 안내와 통제 여부를 꼭 확인하시고, "
+                  "확인하기 어려우면 가지 마세요.")
+# 답변에 붙이는 모양: [이름표]로 시작하면 화면이 작고 흐린 구역 글로 보여 주므로, '제목 줄 + 본문 줄'인 일반 문단으로 둔다.
+WATERSIDE_BLOCK = "물가 안전 안내\n" + WATERSIDE_NOTE
+_WATER_GO = (r"(?:(?<![가-힣])(?:나|들어)?가(?=[시셔실도면기는볼]|\s*보)|다녀오|다녀와|다니|노시|노셔|놀기|놀아|놀다\s*오|"
+             r"산책|걸으|나들이|외출|방문|즐기|들르)[가-힣]*")
+WATER_PERMIT = re.compile(
+    rf"(?<!안 )(?<!안){_WATER_GO}(?:도|면)\s*(?:(?!안\s)[가-힣]+\s+)?(?:돼|되|될|됩|된|괜찮|문제\s*없|무방)|"
+    # '물을 챙겨 가시면 좋아요'는 준비 조언이므로 '~면 좋'에서는 '가다·나가다'를 뺀다. (장소 이름이 있으면 waterside_issues가 따로 본다)
+    rf"(?<!안 )(?<!안){_WATER_GO}도\s*(?:(?!안\s)[가-힣]+\s+)?좋|(?:다녀오|산책|즐기|걸으|나들이)[가-힣]*면\s*좋|"
+    rf"{_WATER_GO}기(?:에는|에도|에|가|는)?\s*(?:[가-힣]+\s+)?(?:좋|괜찮|적당|알맞)|"
+    rf"{_WATER_GO}는\s*(?:게|것이|것도|것은|편이)\s*(?:더\s*)?(?:좋|괜찮)|"
+    rf"{_WATER_GO}\s*수\s*있(?:어요|습니다|을|겠)|"
+    r"다녀오(?:세요|십시오|시길)|(?<![가-힣])가(?:세요|셔요|십시오|\s*보세요)|놀다\s*오세요|즐기(?:세요|시길)|산책하세요|"
+    r"(?:즐거운|좋은)\s*(?:시간|나들이|산책)\s*(?:보내|되)|"
+    r"^(?:(?:네|예|그럼요)\W+)?(?:(?!날씨|기온|예보|바람|옷|우산)[가-힣]+\s+)?(?:괜찮(?:아요|습니다|을|겠)|문제\s*없|안전(?:해요|합니다))")
+WATER_ELSEWHERE = r"대신|말고|실내|다른|다음|나중|미루|피해|피하|우회|멀리|(?:안전한|높은)\s*곳"
+WATER_CHECK_FIRST = r"(?:수위|통제|상류|현장)[^.!?]*확인(?:하고|되면|(?:한|하신|된)\s*(?:뒤|다음|후)|해\s*보(?:고|신))"
+WATER_FACT = re.compile(
+    r"(?:수위|물살|유속|상류|통제|출입)[^.!?\n]{0,20}?"
+    r"(?:낮(?:아요|아서|고|습니다|은\s*(?:편|상태)|으니)|높(?:아요|아서|습니다|지\s*않|은\s*(?:편|상태)|으니)|세지\s*않|약(?:해요|해서|합니다|하고)|"
+    r"안정|정상|잔잔|없(?:어요|어서|고|습니다|으니)|되지\s*않(?:았|고|아요|습니다)|되고\s*있|되어\s*있|돼\s*있|됐(?:어요|습니다)|가능(?:해요|합니다))")
+WATER_FACT_ALLOW = NOT_CHECKED + r"|정보|자료|여부|[는은]지|[가-힣]면(?:\s|$|,)|때|경우|수\s*있"
+
+# 11. (7단계 BUG-07) 확인한 예보·공식 문서의 범위를 넘어 안전을 장담하는 표현. '수 있'이 있어도 장담으로 본다.
+# 어미까지 함께 보아 '안전하게 다녀오세요'(인사)·'천천히 걷는 것이 안전해요'(비교 조언)·'너무 걱정하지 마시고'(위로)는 빼고,
+# 뒤에 부정이 이어지는 '안심할 수는 없어요·안전할 거라고 장담할 수 없어요'(NEGATED_AFTER)도 장담으로 보지 않는다.
+_SURE = r"(?:[어아](?:요|서)|습니다|네요|으니|고(?=\s|,|$)|을\s*(?:거|것)|겠|답니다)"
+ASSURANCE = re.compile(
+    rf"걱정[가-힣]*\s*(?:전혀\s*)?필요[가는도은]?\s*(?:전혀\s*)?없{_SURE}|"
+    r"걱정[은을]?\s*(?:안\s*하셔도|안\s*해도|하지\s*않으셔도|하지\s*않아도)\s*(?:돼|되|될|됩|괜찮)|"
+    r"(?<!너무 )걱정[은을]?\s*(?:하지\s*)?마(?:세요|시고|십시오)|"
+    rf"안심(?:하세요|하십시오|하시고|하고|하셔도|해도|이에요|입니다)|안심(?:하실|할)\s*수\s*있{_SURE}|"
+    rf"(?:안전하게|(?:문제|탈)\s*없이)\s*(?:[가-힣]+\s+){{0,2}}[가-힣]*\s*수\s*있{_SURE}|"
+    r"(?<!더 )(?<!가장 )(?<!것이 )(?<!편이 )(?<!쪽이 )(?<!게 )안전(?:해요|합니다|하니|하므로|할\s*(?:거|것)|하실\s*(?:거|것)|하겠)|"
+    r"안전한\s*(?:편|상태|날씨)(?:이에요|예요|입니다|이니)|"
+    rf"위험(?:하지\s*않|[은이도]?\s*(?:요소[는가도]?\s*)?없){_SURE}|(?:문제|지장)[가은는도]?\s*없{_SURE}")
+NEGATED_AFTER = r"않|어렵|어려|없|못|아니|모르|마세요|지\s*말|^지(?!만)|[는은을]지|까요|까\?|나요|냐고|\?"
+
+# 12. (7단계 BUG-06) 답변에 섞인 외국어: 한글이 아닌 글자(한자·가나·키릴·아랍·데바나가리·타이·확장 라틴)와 두 글자 이상의 영어 낱말
+# 단위와 대문자 약어(TV·KTX), 사용자가 먼저 쓴 말, 검색된 공식 원문의 낱말은 외국어로 보지 않는다.
+# 글자 범위는 편집기나 저장 과정에서 바뀌지 않게 코드(\uXXXX)로 적는다. (글자로 쓰면 호환 한자가 다른 한자로 바뀔 수 있음)
+FOREIGN_WORD = re.compile(
+    r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF]+|"     # 영어·확장 라틴(베트남어 등)
+    r"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+|"             # 일본 가나·한자
+    r"[\u0400-\u04FF]+|[\u0600-\u06FF]+|[\u0900-\u097F]+|[\u0E00-\u0E7F]+")   # 키릴·아랍·데바나가리·타이
+KNOWN_LATIN = {"mm", "cm", "km", "kg", "ml", "kcal", "safemate", "open", "meteo", "wi", "fi", "wifi"}
 
 
 # %% 3단계 오류 형식
@@ -1085,8 +1148,11 @@ def merge_slots(state, understanding, request, now):
 
     # 4. 출발 시각·시간대: 예약 시각과 같은 표현이면 출발 시각으로 쓰지 않는다.
     # (예: '오후 3시 예약' → 3시는 예약 시각이지 출발 시각이 아니다.)
+    # (7단계 BUG 5단계) 예약 칸의 값이 시각이 아니라 '점심' 같은 시간대면 예약 시각으로 쓸 수 없으므로 외출 시간대로 남긴다.
+    # 수정 전에는 모델이 '점심'을 두 칸에 모두 적으면 시간대가 사라져 9·12·15시 예보를 조회했다. (재측정 W3)
     time_text = u["time_text"]
-    if time_text and re.sub(r"\s+", "", time_text) == re.sub(r"\s+", "", u["appointment_time_text"]):
+    if time_text and re.sub(r"\s+", "", time_text) == re.sub(r"\s+", "", u["appointment_time_text"]) \
+            and not (parse_clock_text(time_text) is None and parse_period_text(time_text) in PERIODS):
         time_text = ""
     # 직전에 '3시'가 오전인지 오후인지 물었고 '오후야'처럼 답하면 두 말을 합쳐 '오후 3시'로 읽는다.
     half = re.fullmatch(r"(오전|오후|아침|낮|저녁|밤|새벽)\s*(?:에|요|이요|이야|입니다|이에요)?", time_text.strip())
@@ -2064,6 +2130,111 @@ def clause_of(text, start, end):
     return re.split(boundary, text[:start])[-1] + text[start:end] + re.split(boundary, text[end:])[0]
 
 
+# %% (7단계 BUG 5단계) 조회한 시간 범위 표시 함수
+# 핵심 요약: SafeMate는 하루 전체가 아니라 정해진 시간만 조회한다. 조회에 성공한 시간만 모아 답변 검사와 화면 문장에 같은 말로 쓴다.
+DAY_ONLY = re.compile(r"오늘|내일|모레|[월화수목금토일]요일|[0-9]{1,2}\s*월\s*[0-9]{1,2}\s*일")
+CHECKED_TIME = re.compile(r"(?:확인|조회)(?:한|된)\s*(?:시간|시각|구간|예보)|(?:그|이)\s*(?:시간|시각|때)")
+
+
+def forecast_scope(slots):
+    """조회한 1시간 구간을 이어 '11시~14시'처럼 적은 문자열 (떨어진 구간은 쉼표로 나눔)"""
+    starts = sorted({datetime.fromisoformat(slot["hour_start"]) for slot in slots})
+    spans = []
+    for start in starts:
+        if spans and spans[-1][1] == start:
+            spans[-1][1] = start + timedelta(hours=1)
+        else:
+            spans.append([start, start + timedelta(hours=1)])
+    return ", ".join(f"{a.hour}시~{b.hour or 24}시" for a, b in spans)
+
+
+# %% (7단계 BUG-01) 물가 외출 확인 함수
+# 핵심 요약: 하천·계곡에 가도 되는지 묻는 대화인지 확인한다. 질문 유형은 LLM의 판단을 그대로 쓰고, 장소 이름만 원문에서 본다.
+def waterside_outing(intent, understanding, req, state):
+    """물가 외출 상담이면 True. 지역을 되물은 뒤의 '인천이야'나 '그럼 오후 5시는?'처럼 장소를 다시 말하지 않은 턴도 이어서 본다."""
+    if intent in ("daily_conversation", "living_support"):
+        return False
+
+    # 1. 이번 발화에서 물가를 말했으면 해당한다.
+    if WATERSIDE.search(req["user_message"] or ""):
+        return True
+
+    # 2. 직전 질문에 답했거나, 새 외출 목적을 말하지 않은 상담은 앞선 대화를 이어서 본다. 날씨만 새로 물은 경우는 이어 보지 않는다.
+    purpose, before = understanding["purpose"].strip(), state["slots"]["purpose"] or ""
+    answered = bool(state["pending_question"]) and understanding["answers_previous_question"]
+    same_outing = not purpose or (bool(before) and (purpose in before or before in purpose))
+    if not answered and (intent == "weather_question" or not same_outing):
+        return bool(WATERSIDE.search(purpose)) and intent != "weather_question"
+
+    # 3. 저장된 외출 목적과 최근 대화에서 사용자가 한 말만 본다. (SafeMate가 쓴 안내 문장은 보지 않음)
+    earlier = [req["purpose"] or ""] + [item["text"] for item in state["history"] if item["role"] == "user"]
+    return any(WATERSIDE.search(text) for text in earlier)
+
+
+# %% (7단계) 인용을 이어서 문장 마디를 나누는 함수
+# 핵심 요약: split_clauses()는 '괜찮다고 | 말씀드리기는 어려워요'처럼 인용 뒤에서도 나눈다. 허락·장담인지 보려면 뒤의 부정까지 함께 봐야 한다.
+def quoted_clauses(sentence):
+    """split_clauses()의 마디 중 '~다고·~라고'로 끝나는 마디를 다음 마디와 이은 목록을 돌려준다."""
+    clauses = []
+    for part in split_clauses(sentence):
+        if clauses and re.search(r"[다라]고$", clauses[-1]):
+            clauses[-1] += " " + part
+        else:
+            clauses.append(part)
+    return clauses
+
+
+# %% (7단계 BUG-01) 물가 답변 검사 함수
+# 핵심 요약: 문장을 이유('~않으니', '~없어서')와 결론으로 나눠 보아, 앞의 '않'을 조심하라는 말로 잘못 보지 않게 한다.
+WATER_CHECK_ADVICE = re.compile(      # 칭찬 바로 앞이 '(수위·통제·안내를) 확인해 보시는 게·살펴보시는 것도'로 끝나는지
+    r"(?:확인|살펴|알아)[가-힣]*\s*(?:보시|하시|보|하)?는\s*(?:게|것이|것을|것도|편이)\s*(?:더|가장)?\s*$")
+
+
+def waterside_issues(sentences):
+    """물가에 가도 된다고 하거나, 조회하지 않은 수위·상류·통제 상태를 사실처럼 말한 문제 목록"""
+    issues = []
+    for sentence in sentences:
+        check_first = re.search(WATER_CHECK_FIRST, sentence)
+        for part in quoted_clauses(sentence):
+            for clause in re.split(r"(?<=[가-힣]니)\s+|(?<=므로)\s+|(?<=[아어해여]서)\s+|(?<=다면)\s+|(?<=라면)\s+", part):
+
+                # 1. 조회하지 않은 상태를 사실처럼 말하면 거절한다. (미확인·가정·일반적인 주의는 허용)
+                if WATER_FACT.search(clause) and not re.search(WATER_FACT_ALLOW, clause):
+                    issues.append(f"하천의 수위·상류 강수·출입 통제는 조회하지 않았습니다. 사실처럼 말하지 마세요: '{clause[:40]}'")
+
+                # 2. 가도 된다고 하면 거절한다. 다른 곳을 권하거나, 먼저 확인하라고 했거나, 뒤에 부정·질문이 이어지면 허락이 아니다.
+                if check_first or re.search(WATER_ELSEWHERE, clause):
+                    continue
+                permitted = any(not re.search(NEGATED_AFTER, clause[m.end():]) for m in WATER_PERMIT.finditer(clause))
+                # (7단계 BUG 5단계) '수위를 확인해 보시는 게 좋겠어요'의 '좋겠'은 확인을 권하는 말이라 빼고, 나머지 칭찬은 하나씩 모두 본다.
+                praised = (WATERSIDE.search(clause) and not re.search(CAUTION_WORDS + "|" + NEGATED_AFTER, clause)
+                           and any(not WATER_CHECK_ADVICE.search(clause[:m.start()]) for m in re.finditer(
+                               r"괜찮|좋(?:아요|습니다|겠|은|을)|안전(?:해|합|할)|추천|권해", clause)))
+                if permitted or praised:
+                    issues.append(f"날씨 예보만으로 하천·계곡 같은 물가에 가도 된다고 말하지 마세요: '{clause[:40]}'")
+    return issues
+
+
+# %% (7단계 BUG-07) 안전 장담 확인 함수
+# 핵심 요약: '걱정하실 필요 없습니다·안심하실 수 있어요'처럼 확인한 범위를 넘어 안전을 장담하는 문장을 찾는다.
+def assures_safety(sentence, intent):
+    """안전을 장담하면 True. 일상 대화·생활 지원의 위로는 바깥·외출·날씨를 말할 때만 본다."""
+    if intent in ("daily_conversation", "living_support") and not re.search(r"외출|바깥|(?<![가-힣])밖|날씨", sentence):
+        return False
+    return any(not re.search(NEGATED_AFTER, clause[m.end():])
+               for clause in quoted_clauses(sentence) for m in ASSURANCE.finditer(clause))
+
+
+# %% (7단계 BUG-06) 외국어 확인 함수
+# 핵심 요약: 작은 모델이 답변에 섞은 영어·한자 등을 찾는다. 단위·약어와, 사용자 말이나 공식 원문에 있는 낱말은 뺀다.
+def foreign_words(text, known):
+    """외국어 낱말 목록(중복 없음). known: 사용자 발화와 검색된 공식 원문을 이은 문자열"""
+    allowed = {word.casefold() for word in FOREIGN_WORD.findall(known)} | KNOWN_LATIN
+    found = [word for word in FOREIGN_WORD.findall(text)
+             if word.casefold() not in allowed and not (word.isascii() and (len(word) == 1 or (word.isupper() and len(word) <= 5)))]
+    return list(dict.fromkeys(found))
+
+
 # %% LLM 답변 검증 함수
 # 핵심 요약: 자유롭게 쓴 답변에서 검증 가능한 부분(숫자·시각·날짜·출처·행동 주장·특보·일정 제안)을 원본과 대조한다.
 # 모든 의미를 코드로 검증할 수는 없으므로, '확인되지 않은 사실을 단정하는 대표적인 형태'를 찾아 다시 쓰게 한다.
@@ -2151,7 +2322,8 @@ def verify_answer(data, result, req, plan, allowed):
     # (수정) 공식 문서 속 숫자는 '33도 이상이면'처럼 기준을 말하는 마디(예보·날짜·시간대 언급 없음)에서만 인정한다.
     #   수정 전에는 문서 숫자가 어디에 나와도 통과해, 문서의 숫자를 실제 예보 값처럼 말해도 막지 못했다.
     # 공식 수칙 풀이(official_points)의 숫자는 위 2에서 원문과 따로 대조했으므로 여기서는 답변·질문(spoken)만 본다.
-    units = [("temp", r"(영하\s*)?(-?\d+(?:\.\d+)?)\s*(?:°C|℃|도(?![시로])|°)", 0.6), ("pct", r"(?:)(-?\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로)", 1.0),
+    # (7단계 BUG 5단계) '도로'(길)·'도시'는 온도로 보지 않되, 조사 '로'가 붙은 '30도로 예보'는 검사한다. (수정 전에는 '30도로'가 검사에서 빠졌음)
+    units = [("temp", r"(영하\s*)?(-?\d+(?:\.\d+)?)\s*(?:°C|℃|도(?!시|로[가-힣])|°)", 0.6), ("pct", r"(?:)(-?\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로)", 1.0),
              ("mm", r"(?:)(\d+(?:\.\d+)?)\s*(?:mm|밀리)", 0.6), ("wind", r"(?:)(\d+(?:\.\d+)?)\s*(?:m/s|미터)", 0.6)]
     numbers = sorted(((match, name, tolerance) for name, pattern, tolerance in units for match in re.finditer(pattern, spoken)),
                      key=lambda item: item[0].start())
@@ -2165,13 +2337,17 @@ def verify_answer(data, result, req, plan, allowed):
         previous_end = match.end()
         labels = list(NUMBER_LABEL_RE.finditer(window))
         field = LABEL_FIELDS[(labels[-1].lastindex or 1) - 1] if labels else None
+        group_fields = [key for key, unit in UNIT_OF_FIELD.items() if unit == name]
+        # (7단계 BUG 5단계) 두 값의 차이는 차이를 말하는 숫자에만 쓴다. 수정 전에는 어디서나 허용해, 예보 기온이 6.2~9도인데
+        # 기온과 체감온도의 차이(8.7-4.7=4.0)를 근거로 '기온이 4℃ 이하'라는 틀린 답변이 통과했다. (재측정 W3)
+        difference = DIFFERENCE_BEFORE.search(window) or DIFFERENCE_AFTER.match(spoken[match.end():])
         if field:
-            group_fields = [key for key, unit in UNIT_OF_FIELD.items() if unit == name]
             if UNIT_OF_FIELD[field] != name:
                 issues.append(f"'{FIELDS[field][0]}'의 단위가 맞지 않습니다: '{match.group(0)}' (강수량은 mm, 강수확률은 %)")
                 continue
             group_values = [v for key in group_fields for v in allowed["by_field"].get(key, [])]
-            candidates = allowed["by_field"].get(field, []) + [abs(a - b) for a in group_values for b in group_values if a != b]
+            candidates = allowed["by_field"].get(field, []) + (
+                [abs(a - b) for a in group_values for b in group_values if a != b] if difference else [])
             if any(abs(value - v) <= tolerance for v in candidates):
                 continue
             others = [FIELDS[key][0] for key in group_fields
@@ -2180,8 +2356,9 @@ def verify_answer(data, result, req, plan, allowed):
                 issues.append(f"'{FIELDS[field][0]}' 자리에 다른 항목({', '.join(others)})의 값을 썼습니다: '{match.group(0)}'")
                 continue
 
-        # 4-2. 항목 이름이 없으면 같은 단위의 예보 값·차이를 허용한다.
-        elif any(abs(value - v) <= tolerance for v in allowed[name]):
+        # 4-2. 항목 이름이 없으면 같은 단위의 예보 값을 허용한다. 차이는 차이를 말하는 숫자에만 허용한다.
+        elif any(abs(value - v) <= tolerance for v in (
+                allowed[name] if difference else [v for key in group_fields for v in allowed["by_field"].get(key, [])])):
             continue
 
         # 4-3. 공식 문서 속 숫자는 '체감온도 33도 이상이면'처럼 기준을 말하는 마디에서만 허용한다. (항목 이름 유무와 무관)
@@ -2248,6 +2425,20 @@ def verify_answer(data, result, req, plan, allowed):
                     continue
                 issues.append(f"{reason} 단정 표현: '{sentence[:40]}'")
 
+    # 7-1. (7단계 BUG-07) 안전을 장담하는 문장. 위 7은 '수 있'을 가능성 표현으로 보고 통과시켜 '안심하실 수 있어요'를 막지 못했다.
+    for sentence in sentences:
+        if assures_safety(sentence, result["intent"]):
+            issues.append(f"확인한 예보만으로 안전을 장담하지 마세요: '{sentence[:40]}'")
+
+    # 7-2. (7단계 BUG-01) 물가 외출이면 공식 문서를 검색했는지와 관계없이 허락과 조회하지 않은 사실을 확인한다.
+    if WATERSIDE_NOTE in result["limitations"]:
+        issues += waterside_issues(sentences)
+
+    # 7-3. (7단계 BUG-06) 답변에 섞인 외국어는 쉬운 한국어로 다시 쓰게 한다.
+    foreign = foreign_words(spoken, " ".join([req["user_message"] or "", known_names]))
+    if foreign:
+        issues.append("쉬운 한국어로만 쓰세요. 외국어 표현: " + ", ".join(foreign[:5]))
+
     # 8. (수정) 확인하지 않은 날씨를 사실처럼 말하는 마디
     # 수정 전에는 '비가 와요·맑아요' 같은 몇 가지 어미만 찾아, '비가 올 것으로 예보됐어요', '비가 와서 걱정이네요',
     # '강수 가능성이 높게 나타납니다' 같은 지어낸 예보가 그대로 통과했다. 문장을 마디로 나눠 weather_claims()로 판별한다.
@@ -2279,6 +2470,9 @@ def verify_answer(data, result, req, plan, allowed):
             periods = [set(range(*PERIODS[name])) for name in PERIODS if re.search(PERIOD_PATTERNS[name], clause)]
             if periods and not any(hours & allowed["fetched_start_hours"] for hours in periods):
                 issues.append(f"조회하지 않은 시간대의 날씨를 단정했습니다: '{clause[:40]}'")
+            # (7단계 BUG 5단계) 일부 시간만 조회했는데 '내일은 비가 안 와요'처럼 날짜만 말하면 하루 전체 예보로 들린다.
+            if DAY_ONLY.search(clause) and not periods and not CLOCK_RE.search(clause) and not CHECKED_TIME.search(clause):
+                issues.append(f"{forecast_scope(shown)} 예보만 확인했습니다. 하루 전체 날씨처럼 말하지 말고 확인한 시간을 함께 쓰세요: '{clause[:40]}'")
 
     # 8-1. (기존 유지) 조회한 예보와 반대되는 표현을 찾는다. (예: 강수량이 있는데 '비가 안 와요')
     state_claim = (r"(?<![가-힣])(?:비|눈|소나기)[가이는은]?\s*(?:와요|옵니다|오고\s*있|내려요|내립니다|안\s*와|안\s*옵|오지\s*않|올\s*거예요)|"
@@ -2458,8 +2652,17 @@ def compose_answer(data, result):
         guidance.append({"evidence_id": e["id"], "text": quote, "publisher": e["publisher"],
                          "title": e["title"], "pdf_page": e["pdf_page"], "url": e["url"]})
 
-    # 2. 본문 → 공식 안내(원문 인용) → 확인한 예보와 출처 → 추가 질문 순서로 붙인다.
+    # 2. 본문 → (물가 외출이면 확인하지 못한 항목) → 공식 안내(원문 인용) → 확인한 예보와 출처 → 추가 질문 순서로 붙인다.
+    # (7단계 BUG 5단계) 본문이 날씨를 말하면, 실제로 조회한 시간만 확인한 내용임을 맨 앞에 일반 문장으로 알린다.
+    # (본문이 하루 전체처럼 말하지 않는지는 verify_answer 8에서 따로 검사해 다시 쓰게 한다)
     parts = [data["answer"].strip()]
+    weather = result["weather"]
+    if weather and any(weather_claims(c) for s in re.split(r"(?<=[.!?。])\s+|\n+", data["answer"]) for c in split_clauses(s)):
+        compared = (result["comparison"] or {}).get("weather")
+        scope = forecast_scope(weather["slots"] + ([compared] if compared else []))
+        parts.insert(0, f"{weather['date_label'] or weather['date']} {scope} 예보만 확인한 내용이에요.")
+    if WATERSIDE_NOTE in result["limitations"]:
+        parts.append(WATERSIDE_BLOCK)
     if guidance:
         lines = ["[공식 안전 안내] (검색된 문서의 원문을 그대로 옮겼어요)"]
         for g in guidance:
@@ -2505,6 +2708,11 @@ def fallback_answer(result, question="", hint=""):
         lines.append("죄송해요, 지금은 날씨 예보를 확인하지 못했어요. 확인하지 못한 날씨는 말씀드리지 않을게요. "
                      "잠시 후 다시 물어봐 주세요.")
 
+    # 2-1. (7단계 BUG-01) 물가 외출이면 예보만 보고 안전하다고 여기지 않도록 확인하지 못한 항목을 알린다.
+    # 지역·날짜만 되묻는 턴에는 붙이지 않는다. (다음 턴의 답변에 붙음) 앞뒤를 빈 줄로 나눠 예보·공식 안내와 섞이지 않게 한다.
+    if WATERSIDE_NOTE in result["limitations"] and (lines or not question):
+        lines.append(f"\n{WATERSIDE_BLOCK}\n")
+
     # 3. 공식 문서: 검색된 원문 문장을 글자 그대로 인용하고 출처를 붙인다. 근거를 찾지 못했으면 그 사실만 알린다.
     # (수정) 인용할 문장이 없는 근거('3.'처럼 번호만 남은 발췌)는 공식 안내로 보여 주지 않는다.
     guidance = []
@@ -2525,7 +2733,7 @@ def fallback_answer(result, question="", hint=""):
         lines.append(question)
     if not lines:
         lines.append("죄송해요, 지금은 답변을 정리하지 못했어요. 한 번만 다시 말씀해 주시겠어요?")
-    return "\n".join(lines), guidance
+    return "\n".join(lines).strip("\n"), guidance
 
 
 # %% 빈 결과 딕셔너리 함수
@@ -2770,6 +2978,61 @@ def schedule_handoff_result(result, state, intent, message, now):
     return result
 
 
+# %% (7단계 BUG 5단계) 외출 질문 재확인 규격
+# 핵심 요약: 실제 Qwen이 '시장에 가도 돼?'를 일정으로, '외출할 때 무엇을 챙겨야 해?'를 생활 지원으로 분류해 답을 받지 못했다.
+# 말한 내용과 분류가 어긋나 보일 때만 LLM에 한 번 더 묻고, LLM이 외출 질문이라고 답할 때만 외출 상담으로 바꾼다.
+# Python 표현 검사는 다시 물을지만 정하고 의도를 바꾸지 않는다. 형식 오류·호출 실패·불명확이면 처음 분류를 그대로 쓴다.
+OUTING_CHECK_PROMPT = """당신은 SafeMate의 '외출 질문 확인 단계'입니다. '사용자_발화'가 무엇을 원하는 말인지 JSON으로만 고릅니다.
+answer: outing(밖에 나가도 되는지 묻거나, 나갈 때 무엇을 챙기고 조심할지 묻는 말),
+keep(일정을 저장·변경·취소해 달라거나, 장보기·식사·돌봄 같은 생활 도움을 바라는 말), unclear(판단할 수 없음)"""
+OUTING_CHECK_SCHEMA = {"type": "object", "properties": {"answer": {"type": "string", "enum": ["outing", "keep", "unclear"]}},
+                       "required": ["answer"], "additionalProperties": False}
+OUTING_PREPARE = re.compile(r"외출|(?<![가-힣])나갈\s*때|나가기\s*전|밖에\s*나")
+
+
+# %% (7단계 BUG 5단계) 외출 질문 재확인 결과 검사 함수
+# 핵심 요약: 모델이 허용한 세 값 중 하나만 냈는지 확인한다. 형식이 다르면 처음 분류를 그대로 쓰게 한다.
+def validate_outing_check(data):
+    """형식이 맞으면 answer를, 아니면 ValueError를 낸다."""
+    if not isinstance(data, dict) or set(data) != {"answer"} or data["answer"] not in ("outing", "keep", "unclear"):
+        raise ValueError("answer 하나만 허용 목록에서 골라야 합니다")
+    return data["answer"]
+
+
+# %% (7단계 BUG 5단계) 외출 질문 재확인 함수 (필요할 때만 LLM 1회)
+# 핵심 요약: 일정·생활 지원으로 넘기기 전에, 말한 내용과 분류가 어긋나 보일 때만 LLM에 한 번 더 확인한다.
+def recheck_outing(intent, understanding, req_in, state, settings, result, usage):
+    """분류가 외출 질문과 어긋나 보이고 LLM도 외출 질문이라고 답하면 외출 상담, 아니면 받은 intent를 그대로 돌려준다."""
+    message = req_in["user_message"]
+
+    # 1. 호출자가 의도를 정했거나, 직전 질문에 답하는 중이거나, 이해 단계에서 다시 요청했으면(호출 상한 4회 유지) 묻지 않는다.
+    answering = understanding["answers_previous_question"] and state["pending_question"]
+    if not message or req_in["intent"] or answering or usage["llm_calls"] != 1:
+        return intent
+
+    # 2. 어긋나 보이는 두 경우만 다시 묻는다. (일정 단계와 같은 외출 문의 검사를 쓰며, 순환 import를 피하려고 여기서 불러온다)
+    if intent == "living_support":
+        doubtful = bool(OUTING_PREPARE.search(message))
+    elif intent in SCHEDULE_INTENTS or intent == "schedule_change":
+        from schedule_agent import outing_inquiry
+        doubtful = outing_inquiry(message)
+    else:
+        doubtful = False
+    if not doubtful:
+        return intent
+
+    # 3. LLM에 한 번만 묻는다. 실패해도 다시 부르지 않고 처음 분류로 안전하게 계속한다.
+    messages = [{"role": "system", "content": OUTING_CHECK_PROMPT},
+                {"role": "user", "content": json.dumps({"사용자_발화": message}, ensure_ascii=False)}]
+    try:
+        answer = validate_outing_check(parse_model_json(
+            call_llm(messages, OUTING_CHECK_SCHEMA, settings, result, usage, stage="outing_check", temperature=0)))
+    except (DecisionError, ValueError, TypeError):
+        answer = "unclear"
+    result["llm"]["rules_applied"].append(f"outing_recheck_{answer}")
+    return "outing_consultation" if answer == "outing" else intent
+
+
 # %% 3단계 처리 본체 (아래 공개 함수 두 개가 함께 쓴다)
 # 핵심 요약: 한 번의 발화를 '이해 → 계획 → 필요한 도구 실행 → 답변 생성 → 검증 → 상태 갱신' 순서로 처리한다.
 # 읽기 전용이다. 승인 대기·일정 저장·보호자 연락은 하지 않고, 필요한 제안과 상태만 돌려준다.
@@ -2813,6 +3076,8 @@ def _decide(request, *, device, index, conversation_state, schedule_hint, schedu
         # 3. 대화 맥락과 병합하고 날짜·시각을 정규화한다. 질문 유형은 LLM 판단을 기본으로 정한다.
         slots, problems = merge_slots(state, understanding, req_in, now)
         intent = decide_intent(state, understanding, req_in)
+        if schedule_handoff:        # (7단계 BUG 5단계) 일정·생활 지원으로 넘기기 전에, 어긋나 보이는 분류만 LLM에 한 번 더 확인한다
+            intent = recheck_outing(intent, understanding, req_in, state, settings, result, usage)
         req = build_outing_request(slots, req_in["user_message"])
         result.update(intent=intent, outing_request=req)
 
@@ -2827,6 +3092,8 @@ def _decide(request, *, device, index, conversation_state, schedule_hint, schedu
         # 4. 질문 유형에 맞는 실행 계획을 세우고, 지역·날짜를 도구 호출 전에 확인한다.
         plan = plan_actions(intent, understanding, req, problems, state)
         plan = check_requirements(intent, understanding, req, slots, problems, plan, state, now, result)
+        if waterside_outing(intent, understanding, req, state):     # (7단계 BUG-01) 확인하지 못한 항목을 답변·검사에 알린다
+            result["limitations"].append(WATERSIDE_NOTE)
 
         # 5~7. 필요한 도구만 실행한다: 날씨 → 공식 문서(RAG) → (조건이 맞을 때만) 대체 시각 비교
         weather_needs_input = run_weather_step(req, plan, slots, state, now, result, usage)

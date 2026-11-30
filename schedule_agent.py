@@ -81,7 +81,9 @@ def new_draft(operation: str) -> dict[str, Any]:
             "city": None, "category": None, "reason": "", "delegate": False, "preferences": [], "other_day_ok": False,
             "check_weather": False, "pending": {},
             # (5-6 D34·D42·D43 보완) 확인 질문 상태: 물어본 날씨 조건, 명시적으로 철회한 조건, 질문 횟수, 위임 확인을 거절했는지
-            "asked": [], "waived": [], "confirm_tries": 0, "delegate_declined": False}
+            "asked": [], "waived": [], "confirm_tries": 0, "delegate_declined": False,
+            # (7단계 BUG 5단계) 사용자가 거절한 값 '날짜|시각' 목록. 다시 말하기 전에는 카드에 쓰지 않는다.
+            "refused": []}
 
 
 def _clean_draft(raw: Any) -> dict[str, Any] | None:
@@ -91,7 +93,7 @@ def _clean_draft(raw: Any) -> dict[str, Any] | None:
     draft = new_draft(raw["operation"])
     for key, default in draft.items():
         value = raw.get(key, default)
-        if key in ("candidates", "excluded_ids", "preferences"):
+        if key in ("candidates", "excluded_ids", "preferences", "refused"):
             draft[key] = [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
         elif key in ("asked", "waived"):
             draft[key] = [v for v in value if v in PREFERENCES] if isinstance(value, list) else []
@@ -315,6 +317,41 @@ def ground_texts(understanding: dict[str, Any], message: str,
     return grounded, discarded
 
 
+# %% (7-6 BUG-05 보완) 일정 이름 정리 함수
+# 핵심 요약: 모델이 '시장 갈 건데'에서 '시장 갈'만 잘라 이름으로 내면 발화에 있는 말이라 근거 확인을 통과했다. 근거 확인 뒤에
+# 이름 '끝'에 남은 '가다·다녀오다·하다' 표현만 떼고('공항 갈 준비'처럼 가운데에 있으면 그대로), 자연스러운 이름이 남지 않으면
+# 새 이름을 만들지 않고 빈 값으로 두어 이름을 묻는다. ('가게·가족·가요'처럼 '가'로 시작하는 낱말은 어미를 정해 두어 떼지 않음)
+_TITLE_TAIL = (r"(?:\s*(?:거(?:야|예요|에요|고|라서?|니까)?|것|건데요?|건|겁니다|예정(?:이야|이에요|입니다)?|계획|생각|하는데|"
+               r"해요?|돼요?|했어요?|싶어요?|싶은데))*(?:\s+일정)?")
+TITLE_GO = re.compile(
+    r"(?:(?P<name>.+?)(?:에서|에|까지|으로)?\s+)?"
+    r"(?:갈(?:려고|려는데|려구|려|게|래)?|가(?:는데?|려고|려는데|려구|려|야|고|기로|볼)?|나갈|나가(?:는|려고|려는데|야)|"
+    r"다녀올(?:려고)?|다녀오(?:려고|려는데|는|기로)|다녀와야|들를|들르(?:려고|는))" + _TITLE_TAIL)
+TITLE_DO = re.compile(r"(?P<name>.*?[가-힣]{2,}?)(?:을|를)?\s*(?:할(?:려고|게|래)?|하(?:는데?|려고|려는데|려구|려|기로|고)|해야)" + _TITLE_TAIL)
+TITLE_PROMISE = re.compile(r"(?P<name>.*[가-힣]기)로(?:\s*(?:했|한|하)[가-힣]*)?")
+TITLE_INCOMPLETE = re.compile(r"(?:거야|거예요|거에요|건데요?|겁니다|려고|려는데|려구|는데|니까)(?:\s+일정)?$")
+TITLE_CUT = re.compile(r"거(?:야|예요|에요|라|니까|고)|건데|겁니다|것같")     # 이름 바로 뒤에 이 말이 이어지면 '친구 만날 | 거야'처럼 잘린 이름
+
+
+def tidy_title(title: str, message: str = "") -> str:
+    """이름 끝의 불완전한 서술어를 뗀 이름. 이미 완성된 이름이면 그대로, 자연스러운 이름이 남지 않으면 ''"""
+    title = re.sub(r"\s+", " ", title or "").strip()
+    # 1. '가다·하다'로 끝나면 그 앞의 이름만 남기고, '만나기로 (했어)'는 '만나기'로 둔다.
+    for pattern in (TITLE_GO, TITLE_PROMISE, TITLE_DO):
+        found = pattern.fullmatch(title)
+        if found:
+            name = (found["name"] or "").strip()
+            return "" if not name or name in sv.STOP_WORDS or name.endswith("러") else name     # '친구 만나러 | 갈'
+    # 2. 떼어 낼 수 없는 서술어로 끝나거나, 관형형('만날·먹을')인데 발화에서 '거야·건데'가 바로 이어지면 잘린 이름이다.
+    if TITLE_INCOMPLETE.search(title):
+        return ""
+    source, cut = _squeeze(message), _squeeze(title)
+    at = source.find(cut) if cut else -1
+    if at >= 0 and "가" <= cut[-1] <= "힣" and (ord(cut[-1]) - ord("가")) % 28 == 8 and TITLE_CUT.match(source[at + len(cut):]):
+        return ""
+    return title
+
+
 SHIFT_CHECK_BASE = datetime(2026, 1, 5, 12, 0, tzinfo=KST)     # 값·방향 비교에만 쓰는 고정 기준 (계산 결과를 저장하지 않음)
 
 
@@ -353,7 +390,8 @@ LINK_ONLY = re.compile(r"[\s,·]*(?:[은는이가도]\s*)?(?:이?랑|하고|와|
 # (5-6 D47 보완) 확인 질문의 yes를 인정하지 않는 명확한 불확실·부정 표지 (의미 판단은 확인 단계 LLM이 한다)
 UNCERTAIN_MARKS = re.compile(r"글쎄|모르겠|모르지|잘\s*모르|아직\s*모르|애매|생각해\s*볼|고민")
 NEGATION_ANY = re.compile(r"하지\s*마|하지\s*말|말아|그만")
-CONFIRM_KINDS = ("weather_condition", "delegate_confirm", "cancel_confirm")
+SETTLE_KINDS = ("weather_condition", "delegate_confirm", "condition_confirm")     # 등록·변경 처리 함수가 대답을 먼저 처리하는 확인 질문
+CONFIRM_KINDS = SETTLE_KINDS + ("cancel_confirm",)
 CONFIRM_LIMIT = 2              # 최초 질문 + 다시 묻기 1회 (프로젝트 설정)
 CONFIRM_ANSWER_LIMIT = 40      # 확인 질문의 대답으로 볼 발화 길이 상한 (프로젝트 설정)
 
@@ -372,6 +410,165 @@ PROVINCE_NAMES = "경기도|강원도|강원특별자치도|충청북도|충청�
 REGION_WORD = re.compile(rf"(?<![가-힣])({od.METRO_NAMES}|{PROVINCE_NAMES})(?=에서|에|은|는|이|가|으로|로|\s|[,.?!]|$)")
 CITY_REQUIRED = "city_required"     # 초안 pending: 확정해야 할 지역 표현 (사용자가 말한 지역·모호한 지역)
 CITY_TRIES = "city_tries"           # 초안 pending: 지역 질문 횟수 (문자열, 최초 질문 + 다시 묻기 1회)
+
+
+# %% (7-6 BUG-03·09 보완) 외출 문의와 질문 없는 동의 표현 확인
+# 핵심 요약: 사용자 실사용에서 ① '모레 시장에 가도 될까?'를 모델이 변경으로 분류해 변경 카드가 나왔고(BUG-03),
+# ② 질문이 끝난 뒤의 '응'을 모델이 새 일정 작업으로 해석했다(BUG-09). 의도를 새로 분류하지 않고, 모델 결과와 원문이 명확히
+# 어긋날 때만 카드·초안을 만들지 않는다. 모델이 채운 칸(위임·상대 시각 등)은 틀릴 수 있어 이 판단의 근거로 쓰지 않고 원문만 본다.
+# - 외출 문의: '가도 될까·산책하면 위험할까'처럼 나가도 되는지 묻는 질문이면서, 바꾸거나 등록해 달라는 말이 없는 경우
+#   ('추가·휴가·평가'처럼 '가'로 끝나는 낱말과 '안 가도 될까'는 제외, '등록해 둔 일정'처럼 이미 한 일은 등록 요청이 아님)
+# - 동의 표현: 문장 전체가 '응·네·그렇게 해 줘' 같은 말뿐인 경우 ('응, 내일 일정 취소해 줘'는 해당하지 않음)
+_GO_ACT = r"외출|산책|운동|구경|나들이|등산|산행|방문|이동"
+_GO_OK = r"(?:되|될|돼|괜찮|좋|나을|안전|위험|무리)"
+_GO_DO = rf"(?:(?<![추평휴증참대누])가|나서|들러|다녀와|(?:{_GO_ACT})\s*해)"
+_GO_STEM = rf"(?:(?<![추평휴증참대누])가|나서|들르|다녀오|(?:{_GO_ACT})\s*하)"
+OUTING_ASK = re.compile(
+    rf"{_GO_DO}도\s*{_GO_OK}|"
+    rf"{_GO_STEM}(?:기(?:에는|에|가|는)?|면|는\s*(?:게|건|것이|것은))\s*{_GO_OK}|"
+    rf"(?:갈|다녀올|(?:{_GO_ACT})\s*할)\s*(?:만\s*할|만\s*한|수\s*있을)")
+# 외출 안전 조건: '가도 되면·산책하기 좋으면', '안전하면·위험하면'. '가도 된다고 해서'(이유)는 조건이 아니다.
+OUTING_CONDITION = re.compile(
+    rf"(?:{_GO_DO}도|{_GO_STEM}기(?:에는|에|가|는)?)\s*(?:되면|된다면|될\s*것\s*같으면|(?:괜찮|좋)(?:으면|다면))")
+SAFETY_CONDITION = re.compile(r"(?:안전|위험)하(?:면|다면|지\s*않(?:으면|다면))")
+# 확인을 먼저 요구하는 말: '가도 되는지 확인하고·안전한지 알아보고'. 이미 확인했거나('확인했으니') 확인 없이 하라는 말은 조건이 아니다.
+CHECK_FIRST = re.compile(
+    rf"(?:{_GO_DO}도\s*(?:되는지|될지|괜찮은지|괜찮을지)|(?:안전|위험)한지)[^.!?\n]{{0,15}}?(?:확인|알아보|알아본|알아봐|살펴|보고|봐서)"
+    r"(?![은는이을를]?\s*(?:했|됐|되었|하였|끝|없이|하지|안\s|(?:할\s*)?필요|하니|니|(?:해\s*)?(?:봤|보니)|왔))")
+# 뜻이 하나로 정해지지 않는 '괜찮으면·좋으면': 공손한 말인지 조건인지 Python이 정하지 않고 확인 질문으로 묻는다.
+# 상대를 높이는 '괜찮으시면'은 부탁하는 말이라 묻지 않는다. 말한 표현은 확인할 때까지 초안 pending의 이 칸에 남긴다.
+VAGUE_CONDITION = re.compile(r"(?:괜찮|좋)(?:으면|다면)")
+VAGUE_SAID = "vague_condition"
+# (7단계 BUG 5단계) 확인할 수 없는 조건: 실제 Qwen은 '안전할 때만·날씨 나쁘지 않으면'을 조건 없는 요청으로 보고 카드를 만들었다.
+# 의도를 정하지 않고, 처리하지 못한 조건 연결말(…면·…때만·…경우에만·…야만)이 남았는지만 본다. 지원하는 날씨 조건이 같은 구절에 있으면
+# 기존 날씨 조건 처리를 따르고, 공손한 말('괜찮으시면')·바람('-면 좋겠어')·'라면' 같은 낱말은 조건으로 보지 않는다.
+CONDITION_CUE = re.compile(
+    r"[가-힣]+면(?=[\s,.!~]|$)(?!\s*(?:좋|괜찮|돼|되|될|됩|고맙|감사))|"
+    r"[가-힣]+\s*(?:때만|때에만|경우(?:에만|에는|엔|에)?|동안만)(?=[\s,.!~]|$)|[가-힣]+야만(?=[\s,.!~]|$)")
+NOT_CONDITION = re.compile(r"그러면|아니면|어쩌면|왜냐하면|이왕이면|(?:괜찮으|되|가능하)시면|.*(?:라면|냉면|쫄면|비빔면|화면|측면|정면|표면|반면)")
+CLAUSE_BREAK = re.compile(r"[·,.!?]|(?<=[가-힣])고\s")
+# 조건 철회: 질문에 바로 이어진 '응·네, 이어서 해 줘'이거나, 조건 없이 하라고 분명히 말한 경우만. '응, 날씨 좋네' 같은 말은 철회가 아니다.
+CONDITION_DROPPED = re.compile(r"조건\s*(?:은|을|도)?\s*(?:없이(?!는)|빼\s*(?:고|줘|주)|필요\s*없)|(?:상관|관계)\s*없이(?!는)")
+DIRECT_YES_TAIL = re.compile(r"(?:(?:이어서|계속|그대로|그냥)?(?:진행|등록|변경|추가)?(?:해(?:줘|주세요)?요?|하자|할게요?|바꿔(?:줘|주세요)))$")
+# 다른 대상의 외출 문의(물어본 질문이 있을 때만 봄): '공원에·하천으로'처럼 장소 조사가 붙은 낱말, '공원 가도'처럼 바로 앞에 놓인 낱말,
+# '산책해도'처럼 뜻이 분명한 활동을 장소·활동으로 본다. '공원 오후 6시에'처럼 시각·날짜 앞에 조사 없이 놓인 낱말은 장소인지 알 수 없다.
+# 아래 낱말과 이동 방법·동행을 나타내는 끝말은 장소로 보지 않는다. (목록에 없는 말은 다시 묻게 될 뿐 카드가 되지 않는다)
+PLACE_WORD = re.compile(r"([가-힣]{2,})(?:에서|에|으로|까지)")
+NOT_PLACE_WORDS = {"거기", "여기", "저기", "그곳", "이곳", "시각", "나중", "그때", "이때", "이번", "다음", "때문", "덕분", "정도", "무렵",
+                   "이후", "이전", "혼자", "같이", "함께", "그냥", "그럼", "이제", "바로", "다시", "먼저", "잠깐", "돌아", "걸어", "들어",
+                   "올라", "내려", "외출", "방문", "이동", "구경", "그날", "당일", "늦은", "이른", "글쎄", "아마", "혹시", "차라리",
+                   "우리", "한번", "아니", "일단", "그러면"}
+NOT_PLACE_ENDING = re.compile(r"(?:로|랑|하고|와|과|한테|서|러|게|히|고|면|니|데|때|쯤|씩)$")
+CLEAR_ACTIVITY = re.compile(r"산책|운동|나들이|등산|산행")
+OUTING_ASK_NEGATED = re.compile(rf"(?:안|못)\s*(?:가|나가|나서|다녀|{_GO_ACT})")
+INDIRECT_QUESTION = re.compile(r"(?:될|괜찮을|좋을|안전할|위험할)(?:지|까)|(?:되|괜찮은|좋은|안전한|위험한)(?:는지|지)")
+OTHER_CHANGE_MARKS = re.compile(r"늦게|일찍|말고|대신|조정|당길|땡기|땡겨|로\s*(?:해|하자|할게)")
+SAVE_REQUEST_MARKS = re.compile(r"(?:등록|기억|추가|저장)\s*(?:해\s*(?:줘|주|줄|달|$|[.!,])|할게|하자|할까|하고\s*싶|부탁)|"
+                                r"(?:잡아|넣어|적어)\s*(?:줘|주|줄)")
+BARE_ANSWER = re.compile(r"(?:응|어|네|넵|예|그래요?|그럼요?|좋아요?|좋습니다|맞아요?|알겠어요?|알았어요?|오케이|"
+                         r"그렇게(?:해(?:줘|주세요)?|하자|할게))+")
+BARE_ANSWER_TEXT = ("지금은 대답을 기다리는 일정 질문이 없어요. 일정은 바꾸지 않았어요. "
+                    "원하시는 일을 한 문장으로 말씀해 주세요. (예: '내일 산책 일정을 취소해 줘')")
+
+
+def outing_inquiry(message: str) -> bool:
+    """(BUG-03) 외출해도 되는지 묻는 질문이고, 바꾸거나 등록해 달라는 말이 하나도 없으면 True"""
+    text = (message or "").strip()
+    if not OUTING_ASK.search(text) or OUTING_ASK_NEGATED.search(text):
+        return False
+    if not ("?" in text or QUESTION_END.search(text) or INDIRECT_QUESTION.search(text)):
+        return False
+    return not any(marks.search(text) for marks in (UPDATE_MARKS, od.CHANGE_VERB_RE, OTHER_CHANGE_MARKS, SAVE_REQUEST_MARKS))
+
+
+def compare_outing(message: str, item: dict[str, Any]) -> str:
+    """(BUG-03 경계) 외출 문의가 말한 장소(장소가 없으면 활동)를 지금 묻고 있는 일정의 이름·별칭·지역과 비교한다.
+    other: 분명히 다른 곳·활동, unclear: 장소인지 알 수 없거나 이 일정의 지역을 말한 것일 수 있음,
+    same: 같은 외출이거나 외출 문의가 아니거나 장소·활동을 말하지 않음('오후 여섯 시에 가도 될까?', 물어본 질문의 대답으로 처리)"""
+    text = (message or "").strip()
+    found = OUTING_ASK.search(text)
+    if found is None or not outing_inquiry(text):
+        return "same"
+    # 1. 외출 표현 앞부분에서 시각·날짜 표현을 '·'로 바꾼다. ('여섯 시에'의 '에'를 장소 조사로 읽지 않고, 낱말이 붙지 않게 함)
+    head = sv.normalize_numbers(text[:found.start()])
+    for pattern in (od.CLOCK_RE, od.NAMED_DAY_RE, od.SOON_RE):
+        head = pattern.sub("·", head)
+    words = re.split(r"[\s,.!?~]+", head.strip())
+
+    def bare(word: str) -> bool:
+        return bool(re.fullmatch(r"[가-힣]{2,}", word)) and not PLACE_WORD.fullmatch(word) and not NOT_PLACE_ENDING.search(word)
+
+    def names(found_words: list[str]) -> list[str]:
+        return [w for w in found_words if w not in NOT_PLACE_WORDS and sv.name_words(w)]
+    # 2. 장소 조사가 붙은 낱말과, 외출 표현 바로 앞에 조사 없이 놓인 낱말을 장소로 본다. 장소가 없으면 분명한 활동을 쓴다.
+    places = names([m[1] for m in map(PLACE_WORD.fullmatch, words) if m] + ([words[-1]] if bare(words[-1]) else []))
+    activity = CLEAR_ACTIVITY.search(found.group(0))
+    said = places or ([activity.group(0)] if activity else [])
+    # 3. 시각·날짜 앞에 조사 없이 놓인 낱말은 따로 모은다. (같은 일정인지 비교하지만, 다른 장소라고 단정하지 않음)
+    loose = names([word for word, after in zip(words, words[1:]) if after.startswith("·") and bare(word)])
+    # 4. 하나라도 지금 일정의 이름·별칭·지역과 맞으면 같은 외출로 본다. (이름을 아직 모르는 새 일정은 이름과 비교하지 않음)
+    city = item["city"] or ""
+
+    def named(word: str) -> bool:
+        return bool(item["title"]) and sv.text_matches(item, word)
+
+    def matches(word: str) -> bool:
+        return named(word) or bool(city and (word in city or city in word))
+    if any(matches(word) for word in said):
+        return "same"
+    if said:
+        only_region = not city and all(REGION_WORD.fullmatch(word) for word in said)
+        return "unclear" if only_region or any(named(word) for word in loose) else "other"
+    return "unclear" if loose and not any(matches(word) for word in loose) else "same"
+
+
+def inquiry_not_request(message: str, operation: str) -> bool:
+    """(BUG-03) 외출 문의뿐이라 이 작업(등록·변경·취소·완료)을 해 달라는 말로 볼 수 없으면 True ('취소하고 공원에 가도 될까?'는 취소 요청)"""
+    said = {"cancel": CANCEL_REQUEST_MARKS, "complete": COMPLETE_MARKS}.get(operation)
+    return operation in CHANGE_OPERATIONS and outing_inquiry(message) and not (said and said.search(message))
+
+
+def compare_asked(t: Turn, draft: dict[str, Any] | None) -> str:
+    """지금 물어본 일정 상담과 이번 외출 문의를 비교한다(compare_outing). 물어본 질문이 없으면 same.
+    변경은 정해진 대상(아직 고르는 중이면 보여 준 후보), 등록은 초안의 이름·지역과 비교한다.
+    취소·완료 상담에서 '가도 될까?'는 같은 일정을 말해도 대답이 될 수 없으므로 other로 본다."""
+    if not draft or not draft["awaiting"] or draft["operation"] not in CHANGE_OPERATIONS:
+        return "same"
+    if draft["operation"] in ("cancel", "complete"):
+        return "other" if inquiry_not_request(t.message, draft["operation"]) else "same"
+    if draft["operation"] == "create":
+        asked = [{"title": draft["title"], "aliases": [], "city": draft["city"]}]
+    else:
+        ids = [draft["target_id"]] if draft["target_id"] else draft["candidates"]
+        asked = [item for item in (item_by_id(t.doc, i) for i in ids) if item is not None]
+    results = {compare_outing(t.message, item) for item in asked} or {"same"}
+    return next(result for result in ("same", "unclear", "other") if result in results)
+
+
+def unsupported_condition(t: Turn, operation: str, request_mode: str) -> bool:
+    """(BUG-03 경계) 확인할 기능이 없는 조건(외출해도 되는지·안전한지, 먼저 확인해 달라는 말)이 붙은 요청이면 True
+    '비가 와서 위험하면 바꿔 줘'처럼 날씨를 함께 말했고 모델도 조건부로 판단한 변경(또는 진행 중인 조건부 변경)은
+    기존 날씨 조건 처리가 예보로 확인하므로 막지 않는다."""
+    if OUTING_CONDITION.search(t.message) or CHECK_FIRST.search(t.message):
+        return True
+    weather_update = operation == "update" and (
+        (request_mode == "conditional" and bool(said_conditions(t.message))) or bool(t.draft and t.draft["conditional"]))
+    return bool(SAFETY_CONDITION.search(t.message)) and not weather_update
+
+
+def bare_answer(message: str) -> bool:
+    """(BUG-09) 문장 전체가 동의하는 말뿐이면 True. 공백·문장부호를 지우고, 짧은 대답 길이 안에서만 본다."""
+    text = re.sub(r"[\s,.!~]+", "", message or "")
+    return 0 < len(text) <= SHORT_ANSWER_LIMIT and bool(BARE_ANSWER.fullmatch(text))
+
+
+def inquiry_guide(u: dict[str, Any]) -> str:
+    """(BUG-03) 외출 문의 안내. 날씨 질문 예시는 사용자가 실제로 말한 날짜·시각·지역(발화 근거를 확인한 값)만 쓴다."""
+    said = [u["new_date_text"] or u["date_text"], u["new_time_text"] or u["time_text"], u["city_text"]]
+    example = " ".join([word for word in said if word] + ["날씨 어때?"])
+    return ("외출해도 괜찮은지 물으신 말씀 같아서 일정은 바꾸지 않았어요. "
+            f"그때 날씨가 궁금하시면 ‘{example}’라고 물어봐 주세요. "
+            "일정을 바꾸거나 새로 등록하시려면 ‘바꿔 줘’ 또는 ‘등록해 줘’라고 함께 말씀해 주세요.")
 
 
 def said_region(message: str) -> str | None:
@@ -556,6 +753,8 @@ class Turn:
     answer_source: str = "python_template"
     # (5-6 D21 보완) 이번 턴에 조회한 정시 구간 예보 {(지역, 정시 구간 시작): 결과}. 같은 구간을 다시 조회하지 않는다(턴이 끝나면 버림).
     forecasts: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
+    # (7단계 BUG 5단계) 이번 발화에서 거절한 '날짜|시각' 목록 (첫 요청에서 거절한 값도 카드 직전에 막는다)
+    refused: list[str] = field(default_factory=list)
 
     def rule(self, name: str) -> None:
         """Python이 적용한 보정·판단 규칙을 기록한다. (모델 판단과 프로그램 보정을 구분해 보고하기 위함)"""
@@ -814,6 +1013,12 @@ def understand_schedule(t: Turn) -> dict[str, Any]:
     discarded += name_city
     if name_city:
         t.rule("city_text_was_schedule_name")
+    # (7-6 BUG-05 보완) 근거를 확인한 이름만 정리한다. 이 뒤의 새 요청 판단은 모두 정리한 이름으로 비교한다.
+    if grounded["title"]:
+        tidied = tidy_title(grounded["title"], t.message)
+        if tidied != grounded["title"]:
+            t.rule("title_tidied" if tidied else "incomplete_title_dropped")
+            grounded["title"] = tidied
     t.result["llm"]["understanding"] = grounded
     t.result["llm"]["model_understanding"] = understanding
     t.result["llm"]["discarded"] = discarded + [{"field": "target_ids", "value": i} for i in dropped]
@@ -1054,7 +1259,8 @@ def resolve_new_time(t: Turn, draft: dict[str, Any], base_start: datetime | None
 
     # 3. 시각: 새 시각 표현, 시각을 묻고 받은 짧은 대답, 정정 표현('~ 아니고 ~')의 뒷부분
     time_text = u["new_time_text"] or (u["time_text"] if awaiting == "time" or time_is_new or base_start is None else "")
-    if not time_text and awaiting in ("time", "date") and sv.parse_clock(t.message) is not None:
+    # (7-6 BUG-04 보완) '오후 4시는 안 돼'처럼 거절한 시각은 대답으로 쓰지 않는다.
+    if not time_text and awaiting in ("time", "date") and sv.parse_clock(t.message) is not None and not clock_refused(t.message):
         time_text = t.message
         t.rule("short_answer_time_from_message")
     inherit = None
@@ -1068,6 +1274,10 @@ def resolve_new_time(t: Turn, draft: dict[str, Any], base_start: datetime | None
     if time_text:
         clock = sv.parse_clock(time_text, inherit_from=inherit)
         if clock and "ambiguous" in clock:
+            said = list(od.CLOCK_RE.finditer(sv.normalize_numbers(time_text)))
+            if len(said) == 1 and "오전인지 오후인지" in clock["ambiguous"]:
+                # (7-6 BUG-04 보완) '4시'를 남겨 두어, 대답이 '오후'이면 오후의 빈 시간이 아니라 오후 4시로 읽는다.
+                draft["pending"] = {**draft["pending"], CLOCK_SAID: sv.normalize_numbers(time_text)[said[0].start():].strip()}
             return {"ask": clock["ambiguous"], "awaiting": "time", "reason": "ampm"}
         if clock and "time" in clock:
             day = day or (base_start.date() if base_start else None)
@@ -1207,7 +1417,8 @@ def choose_slot(t: Turn, draft: dict[str, Any], auto: dict[str, Any], *, minutes
     anchor = prefer if prefer is not None and prefer.date() == day else _combine(day, f"{(window[0] + window[1]) // 2:02}:00")
     found = sv.find_free_slots(t.doc, day=day, minutes=minutes, now=t.now, prefer=anchor, window=window,
                                exclude_id=exclude_id, extra_days=extra, limit=sv.MAX_CANDIDATES + 1)
-    starts = [s for s in found if s != prefer][:sv.MAX_CANDIDATES]
+    # (7단계 BUG 5단계) 사용자가 거절한 날짜·시각은 대신 고르는 후보에서도 뺀다.
+    starts = [s for s in found if s != prefer and not value_refused(draft["refused"], s)][:sv.MAX_CANDIDATES]
     if not starts:
         if not extra:
             keep_auto_range(draft, auto)
@@ -1365,7 +1576,10 @@ def offer_update(t: Turn, draft: dict[str, Any], item: dict[str, Any], start: da
     minutes = int((old_end - old_start).total_seconds() // 60)
     reason = u["reason_text"] or draft["reason"] or reason or "사용자 요청"
     draft["reason"] = u["reason_text"] or draft["reason"]
+    if block_refused_card(t, draft, start):         # (7단계 BUG 5단계) 거절한 날짜·시각은 어떤 경로로 와도 제안하지 않는다
+        return
     made = sv.propose_update(t.doc, item, start, t.now, reason=reason, approximate=approximate, inherited=inherited)
+    drop_refused_alternatives(made, draft)
     # 1. 충돌: 같은 날 빈 시간 중 가장 가까운 시각으로 다시 제안한다. (보호 일정은 옮기지 않음)
     if not made["ok"] and made["code"] == "conflict" and made.get("alternatives"):
         options = made["alternatives"]
@@ -1412,8 +1626,11 @@ def offer_create(t: Turn, draft: dict[str, Any], start: datetime, *, approximate
     """verified: choose_slot()이 날씨 조건을 이미 확인한 후보이면 True"""
     u = t.u
     title, city, category = draft["title"], draft["city"], draft["category"] or "other"
+    if block_refused_card(t, draft, start):         # (7단계 BUG 5단계) 거절한 날짜·시각은 어떤 경로로 와도 제안하지 않는다
+        return
     made = sv.propose_create(t.doc, title=title, start=start, minutes=draft["minutes"], now=t.now, city=city,
                              category=category, reason=u["reason_text"], approximate=approximate)
+    drop_refused_alternatives(made, draft)
     if not made["ok"] and made["code"] == "conflict" and made.get("alternatives"):
         options = made["alternatives"]
         # (5-6 D21 보완) 시각이 바뀌므로 앞에서 확인한 날씨 결과(verified)를 쓰지 않고 바뀐 시각을 다시 확인한다.
@@ -1608,6 +1825,360 @@ def restore_held(t: Turn, draft: dict[str, Any], kind: str) -> dict[str, Any]:
     return u
 
 
+# %% (7-6 BUG-04 보완) 모델이 빠뜨리거나 섞은 날짜·시각을 원문으로 바로잡는 함수
+# 핵심 요약: 시각을 묻고 받은 짧은 대답은 원문에서 시각을 다시 찾았지만 날짜는 찾지 않아, '오늘'이라고 답해도 같은 질문이 반복됐다.
+# 또 '금요일 오후 5시'가 한 칸에 들어오거나 '이따'·'4시'(오전·오후 질문 전)가 사라지면, 말한 것과 다른 날짜·시각의 카드가 나왔다.
+# 보관한 값을 이어 쓰기 전에(restore_held보다 먼저) 이번 발화의 값을 정리해, 새로 말한 값이 앞서 말한 값보다 우선하게 한다.
+# 뜻을 새로 정하지 않는다. 날짜·시각만 말한 대답이 아니거나(거절·불확실·질문), 이따가 시각 바로 앞에 없으면 추측하지 않고 묻는다.
+CLOCK_SAID = "clock_said"     # 초안 pending: 오전·오후를 묻기 전에 말한 시각('4시 반')
+SOON_PREFIX = r"(?:이따가?|있다가)에?"
+DAY_TIME_WORDS = re.compile(
+    r"정오|내일모레|(?:이번|다음|담)\s*(?:주|달)|(?:일주일|하루|이틀|사흘|[0-9]+\s*(?:일|주|주일))\s*(?:뒤|후)|이따가?|있다가|"
+    r"새벽|아침|오전|점심|한낮|낮|오후|저녁|밤|쯤|정도")
+DAY_TIME_ENDING = re.compile(r"(?:음|아|어|네|예|응|그럼|그냥)?(?:이요|요|이에요|예요|이야|야|입니다|인데요|에요|에|으?로(?:요|해줘요?|해주세요|할게요?|부탁해요?)?)?")
+
+
+def day_time_only(message: str) -> bool:
+    """날짜·시각만 짧게 말했으면 True ('오늘이요', '모레로 해 줘', '오후'). '오늘은 안 돼'처럼 다른 말이 남으면 False"""
+    if not message.strip() or "?" in message or len(message) > SHORT_ANSWER_LIMIT:
+        return False
+    rest = sv.normalize_numbers(message)
+    for pattern in (od.CLOCK_RE, DAY_TIME_WORDS, od.NAMED_DAY_RE):
+        rest = pattern.sub("", rest)
+    return bool(DAY_TIME_ENDING.fullmatch(re.sub(r"[\s,.!~]+", "", rest)))
+
+
+REFUSED_AFTER = re.compile(AVOID_MARKS.pattern + r"|말고|아니|(?<![가-힣])(?:안|못)(?=\s|[가-힣])")
+
+
+def clock_refused(message: str) -> bool:
+    """시각 하나를 말하고 그 뒤에 거절이 이어지거나 불확실한 말이면 True ('오후 4시는 안 돼', '글쎄 4시').
+    '아니 오후 4시'처럼 거절 뒤에 말한 시각은 False다. 시각이 여러 개면 기존 정정·모호함 처리에 맡긴다."""
+    said = sv.normalize_numbers(message)
+    clocks = list(od.CLOCK_RE.finditer(said))
+    return len(clocks) == 1 and bool(UNCERTAIN_MARKS.search(said) or REFUSED_AFTER.search(said[clocks[0].end():]))
+
+
+# %% (7단계 BUG 5단계) 거절한 날짜·시각 확인 함수
+# 핵심 요약: 실제 Qwen은 '오후 4시는 안 돼'를 정정으로 보고 거절한 시각을 채워, 그 시각의 카드가 나왔다. 모델이 값을 채웠는지,
+# 어떤 작업으로 분류했는지와 관계없이 원문의 거절을 확인한다.
+# - 명확한 거절(날짜·시각 바로 뒤의 '안 돼·못 가·싫어·바빠·말고' 등): Python이 그 값을 빼고 다른 날짜·시각을 묻는다.
+# - 뜻이 불명확한 말('6시엔 병원 가야 해'): 확인 단계 LLM이 고른다. 근거 있는 동의가 아니거나 호출에 실패하면 쓰지 않고 다시 묻는다.
+# - 거절한 값은 초안에 남겨, 시각을 대신 고르거나 보관한 값을 이어 쓸 때도 카드 직전에 막는다. 사용자가 다시 말하면 푼다.
+DAY_SAID = re.compile(r"(?:(?:이번|다음|담)\s*(?:주|달)\s*)?(?:(?:[0-9]{1,2}\s*월\s*)?[0-9]{1,2}\s*일(?!\s*(?:간|뒤|후|정|째))|"
+                      r"내일모레|오늘|금일|내일|모레|글피|[월화수목금토일]요일|주말|평일)")
+PERIOD_SAID = re.compile(r"새벽|아침|오전|점심|한낮|(?<![가-힣])낮(?!잠)|오후|저녁|(?<![가-힣])밤(?!낮|새)")
+HOUR_SUFFIX = re.compile(r"((?:[0-9]|[한두세네섯곱덟홉열])\s*시)(?=엔|은|야|도|만)")     # '6시엔'도 시각으로 읽도록 띄운다
+REFUSAL = re.compile(
+    r"\s*(?:쯤|정도|무렵)?(?:에는|에도|에|엔|으로는|로는|으로|로|은|는|이|가|도|만)?[\s,]*"
+    r"(?:(?:좀|너무|진짜|정말|아예|도저히|아무래도|절대|제가|나는|난|가기가?|시간이)\s*)*"
+    r"(?P<word>안\s*(?:돼|되|될|됩|가|갈|좋|맞|할)|못\s*(?:가|갈|나가|하|해|할)|싫|말고|말구|빼고|아니(?!면)|아닌|아냐|"
+    r"바빠|바쁘(?!지)|바쁩|힘들(?!지)|힘드|어려워|어려울|어렵(?!지)|곤란|무리(?!\s*없)|불가능|피하고)(?P<rest>[가-힣]*\??)")
+REFUSAL_OPEN = re.compile(r"(?:면|도|(?<!니)까요?|나요?|냐|가요?)\??$|\?$|^[었았였]")       # 조건·양보·질문·지난 일은 명확한 거절이 아니다
+CONTRAST = re.compile(r"말고|말구|빼고|아니|아닌")
+VALUE_AGREED = re.compile(r"(?:은|는|이|가|도|로|으로|에)?(?:좋겠(?:어|네|습니다)|좋아|좋습니다|괜찮아|괜찮습니다)요?")
+VALUE_REQUEST = re.compile(rf"(?:에|으?로)?(?:{UPDATE_MARKS.pattern}|등록|추가|저장|기억|잡아|넣어|아무때나|알아서)|으?로(?:해|하자|할게)")
+
+
+def said_values(message: str) -> list[dict[str, Any]]:
+    """발화에 나온 날짜·시각 표현 [{kind: date | time, text, tail}]. tail은 다음 표현 전까지 이어지는 말"""
+    said = HOUR_SUFFIX.sub(r"\1 ", sv.normalize_numbers(message))
+    clocks = list(od.CLOCK_RE.finditer(said))
+    periods = [m for m in PERIOD_SAID.finditer(said) if not any(c.start() <= m.start() < c.end() for c in clocks)]
+    found = sorted([("date", m) for m in DAY_SAID.finditer(said)] + [("time", m) for m in clocks + periods],
+                   key=lambda pair: pair[1].start())
+    stops = [m.start() for _, m in found[1:]] + [len(said)]
+    return [{"kind": kind, "text": m.group(0).strip(), "tail": said[m.end():stop]} for (kind, m), stop in zip(found, stops)]
+
+
+def value_entries(value: dict[str, Any], day: dict[str, Any] | None, now: datetime) -> list[str]:
+    """표현 하나를 비교할 수 있는 '날짜|시각' 목록으로 바꾼다. 오전·오후를 말하지 않은 시각은 둘 다, 시간대는 이름으로 둔다.
+    day: 시각 바로 앞에 붙여 말한 날짜('모레 오후 4시'). 있으면 그 날의 그 시각만 가리킨다."""
+    def date_of(text: str) -> str:
+        return (sv.parse_day(text, now) or {}).get("date", "")
+    if value["kind"] == "date":
+        return [f"{date_of(value['text'])}|"] if date_of(value["text"]) else []
+    prefix = date_of(day["text"]) if day else ""
+    period = od.parse_period_text(value["text"], include_soon=False)
+    clocks = [sv.parse_clock(text) or {} for text in (value["text"], f"오전 {value['text']}", f"오후 {value['text']}")]
+    times = [clocks[0]["time"]] if "time" in clocks[0] else [c["time"] for c in clocks[1:] if "time" in c]
+    return [f"{prefix}|{clock}" for clock in times or ([period] if period in od.PERIODS else [])]
+
+
+def value_agreed(tail: str) -> bool:
+    """날짜·시각 뒤의 말이 없거나 조사·어미뿐이거나, 분명히 좋다고 하거나, 바로 바꾸거나 등록하거나 골라 달라는 말이면 True"""
+    rest = re.sub(r"[\s,.!~]+", "", DAY_TIME_WORDS.sub("", tail))
+    return bool(DAY_TIME_ENDING.fullmatch(rest) or VALUE_AGREED.fullmatch(rest) or VALUE_REQUEST.match(rest))
+
+
+def read_refusal(message: str, now: datetime) -> dict[str, Any]:
+    """발화의 명확한 거절 {kinds: 거절한 종류, entries: 거절한 값, replaced: 대신할 값을 모두 말했는지}"""
+    values = said_values(message)
+    kinds: set[str] = set()
+    entries: list[str] = []
+    refused: list[tuple[str, bool]] = []
+    skip: set[int] = set()
+    # 1. 표현 바로 뒤의 거절을 찾는다. '모레 오후 4시는 안 돼'처럼 붙여 말한 날짜는 함께 묶고, 따로 대신할 값으로 보지 않는다.
+    for n, value in enumerate(values):
+        found = REFUSAL.match(value["tail"])
+        if not found or REFUSAL_OPEN.search(found["rest"]):
+            continue
+        joined = n > 0 and value["kind"] == "time" and values[n - 1]["kind"] == "date" and not values[n - 1]["tail"].strip()
+        skip |= {n, n - 1} if joined else {n}
+        refused.append((value["kind"], bool(CONTRAST.match(found["word"]))))
+        kinds.add(value["kind"])
+        entries += value_entries(value, values[n - 1] if joined else None, now)
+    # 2. 같은 종류의 다른 값을 대신 말했는지 본다. '4시는 안 돼, 5시에 약속 있어'의 5시는 대신할 값으로 보지 않는다.
+    rest = [v for n, v in enumerate(values) if n not in skip]
+    replaced = all(any(v["kind"] == kind and (contrast or value_agreed(v["tail"])) for v in rest) for kind, contrast in refused)
+    return {"kinds": kinds, "entries": sorted(set(entries)), "replaced": replaced}
+
+
+def value_refused(entries: list[str], start: datetime) -> bool:
+    """이 시각이 거절한 '날짜|시각' 중 하나에 해당하면 True"""
+    for entry in entries:
+        day, _, clock = entry.partition("|")
+        hours = od.PERIODS.get(clock)
+        if day in ("", start.date().isoformat()) and (
+                clock in ("", f"{start:%H:%M}") or (hours is not None and hours[0] <= start.hour < hours[1])):
+            return True
+    return False
+
+
+def ask_other_value(t: Turn, draft: dict[str, Any], kinds: set[str], *, clear: bool) -> None:
+    """거절한 종류의 값만 초안에서 지우고, 그 값을 다시 말하지 않은 채 다른 날짜나 시각을 묻는다. 나머지 값과 확인할 조건은 남긴다."""
+    create = draft["operation"] == "create"
+    pending = dict(draft["pending"])
+    starts = [s for s in (ss.parse_iso(pending.pop(HOLD + "start", None)), ss.parse_iso(pending.pop("start", None))) if s]
+    drop: set[str] = set()
+    # 1. 시각을 거절하면 시각을, 날짜를 거절하면 날짜만 지운다. 날짜만 지울 때는 앞서 정한 시각을 보관해 이어 쓴다.
+    # (변경에서 date_text·time_text는 바꿀 일정을 찾는 값이라 지우지 않는다)
+    if "time" in kinds:
+        drop |= {"new_time_text", "shift_text", "shift_base", "period", CLOCK_SAID} | ({"time_text"} if create else set())
+        if starts and "date" not in kinds:
+            draft["date"] = starts[0].date().isoformat()
+        draft.update(time=None, shift_text="", shift_base=None)
+    elif starts or draft["time"]:
+        pending.setdefault(HOLD + ("time_text" if create else "new_time_text"), f"{starts[0]:%H:%M}" if starts else draft["time"])
+    if "date" in kinds:
+        drop |= {"new_date_text"} | ({"date_text"} if create else set())
+        draft["date"] = None
+    draft["pending"] = {k: v for k, v in pending.items() if k.removeprefix(HOLD) not in drop}
+    # 2. 날씨 조건·지역 등 다른 것을 묻던 중이면 그 질문을 이어서 하고, 아니면 거절한 날짜나 시각을 다시 묻는다.
+    said = "날짜와 시각" if len(kinds) == 2 else "날짜" if "date" in kinds else "시각"
+    lead = (f"말씀하신 {said}{'는' if said == '날짜' else '은'} 빼 둘게요. " if clear else
+            f"말씀하신 {said}{'가' if said == '날짜' else '이'} 괜찮으신지 확실하지 않아 쓰지 않았어요. ")
+    awaiting, question = draft["awaiting"], draft["question"]
+    if awaiting in (None, "time", "date", "shift_base", "other_day", "delegate_confirm"):
+        awaiting = "date" if "date" in kinds else "time"
+        question = "다른 날짜를 말씀해 주세요. 어느 날이 좋으세요?" if awaiting == "date" else "다른 시각을 말씀해 주세요. 몇 시가 좋으세요?"
+    ask(t, draft, awaiting, lead + question)
+    draft["question"] = question
+
+
+def guard_refusal(t: Turn, draft: dict[str, Any] | None) -> bool:
+    """명확한 거절을 기록하고, 진행 중인 등록·변경에서 대신할 값이 없으면 다른 날짜·시각을 묻는다. 물었으면 True
+    작업 분류와 무관하게 작동한다. 외출 문의, 취소·완료·그만두겠다는 말, 다른 일정의 새 요청은 기존 처리를 따른다(카드 직전 검사는 남음)."""
+    found = read_refusal(t.message, t.now)
+    if not found["kinds"] or outing_inquiry(t.message):
+        return False
+    t.refused = found["entries"]
+    if not draft or draft["operation"] not in ("create", "update"):
+        return False
+    # 1. 물어본 것, 초안이나 모델이 채운 값과 관계있는 거절만 이 일정에 쓴다. ('오늘은 힘들어' 같은 일상 대화는 그대로 넘김)
+    u, kinds = t.u, found["kinds"]
+    days = [(sv.parse_day(u[k], t.now) or {}).get("date") for k in ("date_text", "new_date_text") if u[k]] + [draft["date"]]
+    clocks = [c for k in ("time_text", "new_time_text") for c in value_entries({"kind": "time", "text": u[k]}, None, t.now)]
+    clocks += [f"|{draft['time']}"] if draft["time"] else []
+    item = item_by_id(t.doc, draft["target_id"]) if draft["target_id"] else None
+    if item is not None and not draft["date"]:
+        days.append(sv.interval(item)[0].date().isoformat())
+    used = any(entry.partition("|")[0] in days if entry.endswith("|") else "|" + entry.partition("|")[2] in clocks
+               for entry in found["entries"])
+    if not (draft["awaiting"] in kinds or used) or (draft["awaiting"] is None and u["operation"] == "query"):
+        return False
+    draft["refused"] = sorted(set(draft["refused"]) | set(found["entries"]))
+    # 2. 대신할 값을 말했거나, 요청을 그만두거나, 다른 일정을 새로 말했으면 기존 처리로 잇는다.
+    if found["replaced"] or "취소" in t.message or COMPLETE_MARKS.search(t.message) \
+            or NEGATION_ANY.search(t.message) or new_request_signal(t, draft):
+        return False
+    t.rule("refused_value_asked_again")
+    ask_other_value(t, draft, kinds, clear=True)
+    return True
+
+
+def unrequested_other(t: Turn, draft: dict[str, Any] | None, operation: str) -> bool:
+    """(추가 측정 N4) 날짜·시각을 묻는 중인데, 요청하거나 묻는 말 없이 모델만 다른 일정으로 본 경우인지
+    실제 Qwen은 '오후 4시엔 병원 가야 해'에 새 이름('병원 갈 시간')을 냈고, 묻던 산책 초안이 요청하지 않은 일정의 초안으로 바뀌었다."""
+    u = t.u
+    if not draft or draft["operation"] not in ("create", "update") or draft["awaiting"] not in ("time", "date") \
+            or operation not in CHANGE_OPERATIONS:
+        return False
+    # 1. 등록·변경·취소·완료를 요청하거나 묻는 말이면 기존처럼 새 요청이나 질문으로 처리한다.
+    marks = (SAVE_REQUEST_MARKS, UPDATE_MARKS, od.CHANGE_VERB_RE, CANCEL_REQUEST_MARKS, COMPLETE_MARKS)
+    if "취소" in t.message or "?" in t.message or QUESTION_END.search(t.message.strip()) or any(m.search(t.message) for m in marks):
+        return False
+    # 2. 묻던 일정과 다른 이름·대상인지(정정으로 표기해도 같음), 대답으로 이어지지 않는 다른 작업인지 본다.
+    current = item_by_id(t.doc, draft["target_id"]) if draft["target_id"] else None
+    names = [u["target_text"]] + ([u["title"]] if operation == "create" else []) if current else []
+    other_name = bool(u["title"] and draft["title"] and u["title"] != draft["title"]) or (
+        current is not None and any(name and not sv.text_matches(current, name) for name in names))
+    other_work = operation != draft["operation"] and u["request_mode"] != "correction" and not answer_fits(t, draft)
+    return other_name or other_work or new_request_signal(t, draft)
+
+
+def guard_unclear_value(t: Turn, draft: dict[str, Any], *, unrequested: bool = False) -> bool:
+    """날짜·시각 뒤에 동의도 거절도 분명하지 않은 말이 이어지면 확인 단계 LLM이 뜻을 고른다. 쓰지 않고 다시 물었으면 True
+    근거 있는 동의가 아니거나(근거가 날짜·시각뿐인 경우 포함), 형식 오류·호출 실패이면 그 값을 쓰지 않는다.
+    unrequested: 요청 없이 다른 일정으로 바뀔 말이면(unrequested_other) LLM에 묻지 않고 묻던 일정의 다른 값을 다시 묻는다."""
+    values = said_values(t.message)
+    slots = [t.u[k] for k in ("new_date_text", "new_time_text", "date_text", "time_text") if t.u[k]]
+    counts = [sum(v["kind"] == kind for v in values) for kind in ("date", "time")]
+    if not values or outing_inquiry(t.message) or (not unrequested and (max(counts) > 1 or new_request_signal(t, draft))) \
+            or draft["awaiting"] not in ("time", "date", None) or not (draft["awaiting"] or slots):
+        return False
+    if (value_agreed(values[-1]["tail"]) and not UNCERTAIN_MARKS.search(t.message)) or read_refusal(t.message, t.now)["kinds"]:
+        return False
+    # 안전 조건이 붙은 말과, 다른 이름으로 등록해 달라는 새 요청(이름만 근거가 없어 버려짐)은 기존 처리가 카드 없이 안내하거나 묻는다.
+    new_name = any(d.get("field") == "title" and not d.get("kept") for d in t.result["llm"].get("discarded") or [])
+    if unsupported_condition(t, t.u["operation"], t.u["request_mode"]) or (new_name and SAVE_REQUEST_MARKS.search(t.message)):
+        return False
+    # '내일 일정 바꾸지 마'처럼 요청을 그만두라는 말(모델도 부정으로 판단)은 기존처럼 초안을 버리고 끝낸다.
+    if t.u["request_mode"] == "negated" and re.search(r"지\s*(?:마|말)", t.message):
+        return False
+    # 1. 화면에 보이지 않는 확인 질문으로 뜻만 묻는다. 초안의 질문은 바꾸지 않고, 호출에 실패하면 동의로 보지 않는다.
+    said = " ".join(v["text"] for v in values)
+    try:
+        answer, evidence = ("other", "") if unrequested else \
+            understand_confirm(t, dict(draft, question=f"‘{said}’(으)로 일정을 정해도 될까요?"))
+    except od.DecisionError:
+        answer, evidence = "other", ""
+        t.rule("value_confirm_failed")
+    if answer == "yes" and not confirm_conflict(t, answer, evidence, "value_confirm") and not day_time_only(evidence):
+        t.rule("value_confirmed")
+        return False
+    # 2. 쓰지 않은 값은 거절한 값과 같이 다루어, 사용자가 다시 말하기 전에는 카드에 쓰지 않는다.
+    joined = values[0] if len(values) == 2 and values[0]["kind"] == "date" and not values[0]["tail"].strip() else None
+    target = values[1:] if joined else values
+    draft["refused"] = sorted(set(draft["refused"]) | {e for v in target for e in value_entries(v, joined, t.now)})
+    t.rule("unclear_value_not_used")
+    ask_other_value(t, draft, {v["kind"] for v in target}, clear=False)
+    return True
+
+
+def note_refusal(t: Turn, draft: dict[str, Any]) -> None:
+    """초안에 이번 턴의 거절을 더하고, 거절하지 않고 다시 말한 날짜·시각은 푼다(사용자가 마음을 바꿔 직접 말한 값)."""
+    again = {e for v in said_values(t.message) if not REFUSAL.match(v["tail"]) for e in value_entries(v, None, t.now)}
+    kept = [e for e in draft["refused"] if (e if e.endswith("|") else "|" + e.partition("|")[2]) not in again]
+    draft["refused"] = sorted(set(kept) | set(t.refused))
+
+
+def block_refused_card(t: Turn, draft: dict[str, Any], start: datetime) -> bool:
+    """카드 직전 마지막 확인: 거절한 날짜·시각이면 카드를 만들지 않고 다른 값을 묻는다. 물었으면 True"""
+    hits = [e for e in draft["refused"] if value_refused([e], start)]
+    if not hits:
+        return False
+    t.rule("refused_value_blocked_before_card")
+    ask_other_value(t, draft, {"date" if e.endswith("|") else "time" for e in hits}, clear=True)
+    return True
+
+
+def drop_refused_alternatives(made: dict[str, Any], draft: dict[str, Any]) -> None:
+    """다른 일정과 겹칠 때 권하는 빈 시간에서 사용자가 거절한 시각을 뺀다."""
+    if made.get("alternatives"):
+        made["alternatives"] = [a for a in made["alternatives"] if not value_refused(draft["refused"], a)]
+
+
+def recover_reworded(t: Turn) -> None:
+    """(7단계 BUG 5단계) 등록 요청에서 모델이 '모레'를 '11-27', '4시'를 '오후 4시'로 바꿔 적어 버려진 값을 사용자의 말로 되살린다.
+    원문에 그 종류의 값이 정확히 하나이고 버린 값과 같은 날(12시간제로 같은 시각)일 때만 쓴다. 모델이 붙인 오전·오후는 쓰지 않는다.
+    일반 등록 요청에서만 쓰고, 거절·불확실·조건·정정·외출 문의에는 쓰지 않는다."""
+    if t.u["request_mode"] != "request" or t.u["operation"] != "create" or REFUSAL.search(t.message) or outing_inquiry(t.message) \
+            or UNCERTAIN_MARKS.search(t.message) or unsupported_clauses(t.message):
+        return
+    values, u = said_values(t.message), dict(t.u)
+    for key, kind in (("date_text", "date"), ("time_text", "time")):
+        said = [v["text"] for v in values if v["kind"] == kind]
+        dropped = [str(d.get("value") or "") for d in t.result["llm"].get("discarded") or []
+                   if d.get("field") == key and not d.get("kept")]
+        if u[key] or len(said) != 1 or len(dropped) != 1:
+            continue
+        if kind == "date":
+            day = re.fullmatch(r"(?:[0-9]{4}-)?([0-9]{1,2})-([0-9]{1,2})", dropped[0].strip())
+            mine = (sv.parse_day(said[0], t.now) or {}).get("date")
+            theirs = f"-{int(day[1]):02}-{int(day[2]):02}" if day else (sv.parse_day(dropped[0], t.now) or {}).get("date")
+            same = bool(mine and theirs) and str(mine).endswith(str(theirs))
+        else:
+            clocks = [{f"{int(e[-5:-3]) % 12}{e[-3:]}" for e in value_entries({"kind": "time", "text": x}, None, t.now) if ":" in e}
+                      for x in (said[0], dropped[0])]
+            same = bool(clocks[0]) and clocks[0] == clocks[1]
+        if same:
+            u[key] = said[0]
+            t.rule(f"reworded_{kind}_restored_from_message")
+    t.u = u
+
+
+def read_day_and_time(t: Turn, draft: dict[str, Any], kind: str) -> None:
+    """이번 발화의 날짜·시각 칸을 원문으로 바로잡아 t.u에 둔다. 새 값은 등록이면 date_text·time_text, 변경이면 new_ 칸에 적는다."""
+    u, message, awaiting = dict(t.u), t.message, draft["awaiting"]
+    day_key, time_key = ("date_text", "time_text") if kind == "create" else ("new_date_text", "new_time_text")
+    period = lambda value: od.parse_period_text(value, include_soon=False) in od.PERIODS
+    # 1. 값을 한 쌍의 칸으로 모은다. 변경에서 날짜·시각을 물은 뒤의 대답은 모델이 찾는 일정의 칸에 적어도 새 값이다.
+    #    (시각만 물었을 때 찾는 일정의 날짜 칸은 새 날짜로 보지 않는다)
+    if kind == "update" and awaiting in ("date", "time"):
+        u["new_time_text"] = u["new_time_text"] or u["time_text"]
+        u["new_date_text"] = u["new_date_text"] or (u["date_text"] if awaiting == "date" else "")
+    if kind == "create":
+        u.update(date_text=u["new_date_text"] or u["date_text"], time_text=u["new_time_text"] or u["time_text"],
+                 new_date_text="", new_time_text="")
+    # 2. 날짜·시각만 말한 대답에서 모델이 시각 칸에 적은 날짜('오늘')를 비우고, 빠뜨린 날짜는 원문에서 읽는다.
+    asked = awaiting in ("date", "time")
+    plain = asked and day_time_only(message)
+    has_day = plain and "date" in (sv.parse_day(message, t.now) or {}) and bool(
+        od.NAMED_DAY_RE.search(message) or re.search(SOON_PREFIX, message) or awaiting == "date")
+    if has_day and u[time_key] and sv.parse_clock(u[time_key]) is None and not period(u[time_key]):
+        u[time_key] = ""
+    if has_day and not u[day_key]:
+        u[day_key] = message.strip()
+        t.rule("short_answer_date_from_message")
+    # 3. 날짜·시각 질문의 대답에 있는 시각은 앞서 말한 시각보다 먼저 쓴다.
+    if asked and not u[time_key] and not u["shift_text"] and not u["delegate_choice"] and not clock_refused(message) and (
+            (sv.parse_clock(message) is not None and _short_answer_fits(t, dict(draft, awaiting="time"))) or (plain and period(message))):
+        u[time_key] = message.strip()
+        t.rule("short_answer_time_from_message")
+    # 4. 오전·오후를 물었으면 앞서 말한 시각('4시')에 대답('오후')을 붙인다. 대답이 시각이 아니면 같은 시각으로 다시 묻는다.
+    clock = draft["pending"].get(CLOCK_SAID)
+    if clock:
+        draft["pending"] = {k: v for k, v in draft["pending"].items() if k != CLOCK_SAID}
+        if awaiting == "time" and not u["shift_text"] and not u["delegate_choice"] and sv.parse_clock(u[time_key]) is None:
+            half = od.parse_period_text(u[time_key] or "", include_soon=False)
+            u[time_key] = f"{half} {clock}" if half in od.PERIODS else clock
+            t.rule("clock_kept_after_ampm_question")
+    # 5. 날짜와 시각을 한 칸에 적었으면 둘 다 쓴다. 정정 표현('금요일 말고')은 기존 정정 처리에 맡긴다.
+    day_text, time_text = u[day_key], u[time_key]
+    if day_text and not time_text and not NEGATION_SPLIT.search(day_text) and sv.parse_clock(day_text) is not None:
+        u[time_key] = day_text
+        t.rule("time_read_from_date_text")
+    elif time_text and not day_text and not NEGATION_SPLIT.search(time_text) and (
+            od.NAMED_DAY_RE.search(time_text) or re.search(SOON_PREFIX, time_text)):
+        u[day_key] = time_text
+        t.rule("date_read_from_time_text")
+    # 6. '이따 오후 4시'처럼 시각 바로 앞의 '이따'를 모델이 빠뜨렸으면 오늘로 읽는다(지난 시각이면 기존처럼 다시 묻는다).
+    elif time_text and not day_text and re.search(SOON_PREFIX + re.escape(_squeeze(time_text)), _squeeze(message)):
+        u[day_key] = "이따"
+        t.rule("soon_before_clock_is_today")
+    # 7. 등록에서 시각 칸까지 비었으면, 시각이 하나뿐이고 바로 앞이 '이따'일 때만 원문에서 읽는다. (끝나는 시각·다른 날짜가 있으면 묻는다)
+    elif kind == "create" and not time_text and (not day_text or re.fullmatch(SOON_PREFIX, _squeeze(day_text))) and (
+            not u["shift_text"] or sv.resolve_shift(u["shift_text"], t.now) is None):
+        said = sv.normalize_numbers(message)
+        clocks = list(od.CLOCK_RE.finditer(said))
+        if len(clocks) == 1 and re.search(SOON_PREFIX + r"\s*$", said[:clocks[0].start()]) and not od.NAMED_DAY_RE.search(said) \
+                and not re.match(r"\s*(?:까지|이?전|안에|[이]?나\s)", said[clocks[0].end():]):
+            u.update({day_key: "이따", time_key: clocks[0].group(0).strip(), "shift_text": "", "shift_base": "unknown"})
+            t.rule("soon_before_clock_is_today")
+    t.u = u
+
+
 # %% (5-6 D34·D42·D43 보완) 확인 질문과 대답 처리 함수
 # 핵심 요약: 날씨 조건 누락·위임·취소 부정이 모호하면 카드를 만들지 않고 한 번에 하나만 묻는다(최초 + 다시 묻기 1회).
 # 대답의 뜻은 확인 단계 LLM이 고르고, Python은 근거 부족과 명확한 불일치만 막는다. 확인 긍정은 저장 승인이 아니다(저장은 승인 버튼으로만).
@@ -1687,6 +2258,88 @@ def settle_weather(t: Turn, draft: dict[str, Any], kind: str) -> str:
     lead = "날씨 조건을 빼고 진행할까요, 아니면 요청을 그만둘까요? " if answer == "no" else ""
     ask(t, draft, "weather_condition", lead + condition_question(draft, remaining, kind))
     return "stop"
+
+
+def unsupported_clauses(message: str, title: str = "") -> list[str]:
+    """(7단계 BUG 5단계) 발화에서 지원하는 날씨 조건이 없는 조건 구절 목록. 일정 이름 안의 말은 뺀다."""
+    text = sv.normalize_numbers(message)
+    for pattern in (od.CLOCK_RE, DAY_SAID):
+        text = pattern.sub("·", text)
+    clauses, last = [], 0
+    for found in CONDITION_CUE.finditer(text):
+        word, previous = found.group(0), last
+        last = found.end()      # '괜찮으면 안전할 때만'처럼 이어 말한 조건은 하나씩 나눈다
+        if NOT_CONDITION.fullmatch(word) or (title and _squeeze(word) in _squeeze(title)):
+            continue
+        start = max([previous] + [m.end() for m in CLAUSE_BREAK.finditer(text, 0, found.start())])
+        clause = text[min(start, found.start()):found.end()]
+        if not said_conditions(clause):
+            clauses.append(re.sub(r"^\s*(?:에는|에|은|는|쯤)?\s+", "", clause).strip()[-30:])
+    return clauses
+
+
+def note_vague_condition(t: Turn, draft: dict[str, Any]) -> None:
+    """(7-6 BUG-03 보완) '괜찮으면·좋으면'을 초안에 적어 둔다. 지역·날씨 조건을 먼저 묻더라도 확인 전에 사라지지 않게 한다.
+    (7단계 BUG 5단계) '안전할 때만·나쁘지 않으면'처럼 확인할 수 없는 다른 조건도 함께 적는다."""
+    said = VAGUE_CONDITION.search(t.message)
+    new = [c for c in unsupported_clauses(t.message, draft["title"]) if not VAGUE_CONDITION.search(c)] + ([said.group(0)] if said else [])
+    kept = [c for c in draft["pending"].get(VAGUE_SAID, "").split(" / ") if c]
+    if new:
+        draft["pending"] = {**draft["pending"], VAGUE_SAID: " / ".join(dict.fromkeys(kept + new))}
+
+
+def guard_vague_condition(t: Turn, draft: dict[str, Any], kind: str) -> bool:
+    """(7-6 BUG-03 보완) 적어 둔 '괜찮으면·좋으면'이 있으면 카드 전에 조건 없이 이어서 할지 묻는다. 물었으면 True
+    모델이 조건부 변경으로 판단했으면 기존 조건부 처리(어떤 날씨인지 확인)를 따르므로 묻지 않는다."""
+    # (7단계 BUG 5단계) 그 예외는 '괜찮으면·날씨가 …면'에만 쓴다. '안전할 때만' 같은 조건은 모델의 판단과 관계없이 묻는다.
+    said = ", ".join(c for c in draft["pending"].get(VAGUE_SAID, "").split(" / ")
+                     if c and not (draft["conditional"] and (VAGUE_CONDITION.search(c) or WEATHER_GENERIC.search(c))))
+    if not said:
+        return False
+    hold_said(t, draft, kind)
+    draft["confirm_tries"] = 1
+    t.rule("vague_condition_confirm_asked")
+    ask(t, draft, "condition_confirm", f"‘{said}’이라고 하신 말씀이 조건이라면 제가 확인할 수 없어요. 조건 없이 "
+                                       f"{sv.OPERATION_WORDS[kind]}을 이어서 할까요? "
+                                       "이어서 하시려면 '응', 그만두시려면 '아니'라고 말씀해 주세요.")
+    return True
+
+
+def condition_dropped(t: Turn) -> bool:
+    """(7단계 BUG 5단계) 조건을 분명히 철회하는 말인지. 조건을 다시 붙였으면 False
+    '응'은 조건 질문 바로 다음 턴의 대답일 때만 인정한다(중간에 다른 대화를 했으면 무엇에 대한 '응'인지 알 수 없음)."""
+    if VAGUE_CONDITION.search(t.message) or unsupported_clauses(t.message):
+        return False
+    if CONDITION_DROPPED.search(t.message):
+        return True
+    text = re.sub(r"[\s,.!~]+", "", t.message)
+    history = t.state["history"]
+    just_asked = bool(history) and history[-1].get("role") == "assistant"
+    return just_asked and (bare_answer(text) or bare_answer(DIRECT_YES_TAIL.sub("", text)))
+
+
+def settle_condition(t: Turn, draft: dict[str, Any], kind: str) -> bool:
+    """'조건 없이 이어서 할까요?' 대답 처리. 계속하면 True(카드도 승인 버튼을 거쳐야 저장), 아니면 답변·질문을 남기고 False
+    뜻은 확인 단계 LLM이 고르고, 근거가 없거나 불확실·부정·질문이거나 조건을 다시 붙인 대답은 동의로 보지 않는다."""
+    answer, evidence = understand_confirm(t, draft)
+    if answer in ("yes", "no_condition") and condition_dropped(t) \
+            and not confirm_conflict(t, "yes", evidence, "condition_confirm"):
+        draft["pending"] = {k: v for k, v in draft["pending"].items() if k != VAGUE_SAID}
+        draft.update(confirm_tries=0, awaiting=None, conditional=draft["conditional"] and bool(draft["preferences"]))
+        t.rule("vague_condition_withdrawn")
+        return True
+    if answer in ("no", "cancel"):
+        handle_negated(t, kind)
+        return False
+    if draft["confirm_tries"] >= CONFIRM_LIMIT:
+        t.rule("vague_condition_unresolved")
+        reply(t, "조건 없이 이어서 할지 확인하지 못해 제안하지 않았어요. 조건 없이 하시려면 처음부터 다시 말씀해 주세요.",
+              "schedule_condition_unknown")
+        return False
+    hold_said(t, draft, kind)
+    draft["confirm_tries"] += 1
+    ask(t, draft, "condition_confirm", draft["question"].removeprefix(UNCLEAR_LEAD))
+    return False
 
 
 def settle_delegate(t: Turn, draft: dict[str, Any]) -> None:
@@ -1800,15 +2453,20 @@ def new_request_signal(t: Turn, draft: dict[str, Any]) -> bool:
 def handle_update(t: Turn) -> None:
     """일정 시각 변경 (상대 시간·직접 지정·시간대·선택 위임·날씨 조건)"""
     draft = t.draft if t.draft and t.draft["operation"] == "update" else new_draft("update")
+    note_refusal(t, draft)                          # (7단계 BUG 5단계) 이번에 거절하거나 다시 말한 날짜·시각을 반영한다
     # (5-6 D1 보완) 모호한 지역을 되묻느라 보관한 대상·새 시각 표현을 이어 쓴다. 이번 턴에 새로 말한 값이 우선한다.
+    read_day_and_time(t, draft, "update")           # (7-6 BUG-04 보완) 이번에 말한 날짜·시각을 먼저 바로잡는다
     u = restore_held(t, draft, "update")
     # (5-6 D34·D42 보완) 날씨 조건·위임 확인 질문의 대답을 먼저 처리한다.
-    answering = draft["awaiting"] in ("weather_condition", "delegate_confirm")
+    answering = draft["awaiting"] in SETTLE_KINDS
     if draft["awaiting"] == "weather_condition":
         outcome = settle_weather(t, draft, "update")
         if outcome == "cancel":
             return handle_negated(t, "update")
         if outcome == "stop":
+            return
+    elif draft["awaiting"] == "condition_confirm":
+        if not settle_condition(t, draft, "update"):
             return
     elif draft["awaiting"] == "delegate_confirm":
         settle_delegate(t, draft)
@@ -1824,9 +2482,12 @@ def handle_update(t: Turn) -> None:
     # (2차 검토 보완) 지역 질문에 대한 대답('인천')은 초안에 남겨 예보 조회에만 쓴다. 일정에 저장된 지역은 바꾸지 않는다.
     if u["city_text"]:
         draft["city"] = u["city_text"]
+    note_vague_condition(t, draft)
     if ambiguous_city(t, draft, "update") or city_unconfirmed(t, draft, "update"):
         return
     if guard_conditions(t, draft, "update"):        # (5-6 D34 보완) 말한 날씨 조건을 모델이 빠뜨렸으면 카드 전에 묻는다
+        return
+    if guard_vague_condition(t, draft, "update"):   # (7-6 BUG-03 보완) '괜찮으면'이 조건인지 알 수 없으면 카드 전에 묻는다
         return
 
     # 1. 대상 일정. 대상을 묻는 동안 사용자가 함께 말한 새 시각 표현은 초안에 보관했다가 대상이 정해지면 쓴다.
@@ -1862,6 +2523,8 @@ def handle_update(t: Turn) -> None:
     minutes = int((end - start).total_seconds() // 60)
     new = resolve_new_time(t, draft, start, time_is_new=bool(target.get("time_is_new")))
     if "ask" in new:
+        if new["awaiting"] == "date":
+            hold_said(t, draft, "update")      # (7-6 BUG-04 보완) 날짜를 되묻는 동안 새로 말한 시각을 보관
         return ask(t, draft, new["awaiting"], new["ask"], reason=new.get("reason", ""))
     if "auto" in new:
         picked = choose_slot(t, draft, new["auto"], minutes=minutes, exclude_id=item["schedule_id"], prefer=start,
@@ -1937,7 +2600,8 @@ def handle_create(t: Turn) -> None:
     # (5-6 최종 보완) 모델이 낸 이름이 발화에 근거가 없어 버려졌더라도(진행 중인 이름과 다르면) 새 요청일 수 있으므로 이어 쓰지 않는다.
     # 이 경우 새 초안은 이름이 없어 이름부터 다시 묻는다(새 요청인지 확정할 수 없을 때 안전하게 질문).
     title = t.u["title"]
-    dropped = [d.get("value") for d in t.result["llm"].get("discarded") or []
+    # (7-6 BUG-05 보완) 진행 중인 이름은 정리한 이름이므로, 버려진 이름도 같은 방법으로 정리해 비교한다('시장 갈' = '시장').
+    dropped = [tidy_title(str(d.get("value") or "")) or d.get("value") for d in t.result["llm"].get("discarded") or []
                if isinstance(d, dict) and d.get("field") == "title" and not d.get("kept")]     # 통째로 버려진 이름만
     # (5-6 D37 보완) 모델의 answers_previous_question만 믿지 않는다. 정정이거나, Python이 물어본 항목의 대답으로 확인되고
     # (모델의 대답 표시가 있거나 버려진 다른 이름이 없음), 근거 있는 다른 이름(새 요청 신호)이 없을 때만 이어 쓴다.
@@ -1955,15 +2619,21 @@ def handle_create(t: Turn) -> None:
     if draft["title"] and not continuing and ((title and title != draft["title"]) or foreign):
         draft = new_draft("create")
         t.rule("new_create_request_replaced_draft")
+    note_refusal(t, draft)                          # (7단계 BUG 5단계) 이번에 거절하거나 다시 말한 날짜·시각을 반영한다
     # (5-6 D1·D13 보완) 지역·날짜·제목·소요 시간을 되묻느라 보관한 표현을 이어 쓴다. 이번 턴에 새로 말한 값이 우선한다.
+    recover_reworded(t)                             # (7단계 BUG 5단계) 모델이 바꿔 적어 버려진 값을 사용자의 말로 되살린다
+    read_day_and_time(t, draft, "create")           # (7-6 BUG-04 보완) 이번에 말한 날짜·시각을 먼저 바로잡는다
     u = restore_held(t, draft, "create")
     # (5-6 D34·D42 보완) 날씨 조건·위임 확인 질문의 대답을 먼저 처리한다.
-    answering = draft["awaiting"] in ("weather_condition", "delegate_confirm")
+    answering = draft["awaiting"] in SETTLE_KINDS
     if draft["awaiting"] == "weather_condition":
         outcome = settle_weather(t, draft, "create")
         if outcome == "cancel":
             return handle_negated(t, "create")
         if outcome == "stop":
+            return
+    elif draft["awaiting"] == "condition_confirm":
+        if not settle_condition(t, draft, "create"):
             return
     elif draft["awaiting"] == "delegate_confirm":
         settle_delegate(t, draft)
@@ -1982,11 +2652,14 @@ def handle_create(t: Turn) -> None:
     # (검토 보완) 등록에서도 사용자가 말한 날씨 선호('비 안 오는 시간에')를 초안에 남겨 시간 고르기에 쓴다.
     merge_conditions(draft, u)      # (5-6 D44 보완) 새 조건은 더한다(바꿔치기하지 않음)
     draft["check_weather"] = draft["check_weather"] or u["check_weather"]
+    note_vague_condition(t, draft)
     if ambiguous_city(t, draft, "create") or city_unconfirmed(t, draft, "create"):
         return
     if guard_conditions(t, draft, "create"):        # (5-6 D34 보완) 말한 날씨 조건을 모델이 빠뜨렸으면 카드 전에 묻는다
         return
     if ask_said_region(t, draft):                   # (5-6 F3 보완) 말한 지역 이름을 모델이 빠뜨렸으면 카드 전에 묻는다
+        return
+    if guard_vague_condition(t, draft, "create"):   # (7-6 BUG-03 보완) '괜찮으면'이 조건인지 알 수 없으면 카드 전에 묻는다
         return
     if u["duration_text"]:
         minutes = sv.parse_minutes(u["duration_text"])
@@ -1996,7 +2669,8 @@ def handle_create(t: Turn) -> None:
         draft["minutes"] = minutes
     if not draft["title"]:
         hold_said(t, draft, "create")          # (5-6 D13 보완) 이름을 묻는 동안 이미 말한 날짜·시각·소요 시간을 보관
-        return ask(t, draft, "title", "어떤 일정인지 이름을 알려 주세요.")
+        example = " (예: 친구 만나기, 약 먹기)" if "incomplete_title_dropped" in t.result["llm"]["rules_applied"] else ""
+        return ask(t, draft, "title", "어떤 일정인지 이름을 알려 주세요." + example)
     # (2차 검토 보완) 날씨 조건을 확인할 지역을 묻느라 보관한 시각이 있으면, 새 시각을 말하지 않은 경우 그 시각으로 다시 확인한다.
     pending = draft["pending"]
     draft["pending"] = {}
@@ -2233,12 +2907,32 @@ UNCLEAR_SLOT_KEYS = ("date_text", "time_text", "new_date_text", "new_time_text",
 UNCLEAR_LEAD = "앞에서 여쭌 질문에 대한 대답인지 확실하지 않아 날짜·시각은 바꾸지 않았어요. "
 
 
-def conditional_unsupported(t: Turn, operation: str) -> None:
-    """조건부 등록·취소·완료 미지원 안내 (일정은 바꾸지 않음)"""
+def other_day_note(t: Turn, operation: str) -> str:
+    """(7-6 BUG-09 보완) 말한 이름의 일정이 말한 날짜에는 없고 다른 날에 하나만 있으면 두 날짜를 알린다. 아니면 ''
+    알리기만 한다. 대상을 고르거나 초안을 만들지 않으므로, 다음 대답이 그 일정에 대한 동의로 쓰이지 않는다."""
+    if operation not in ("cancel", "complete") or not t.u["date_text"] or not sv.name_words(t.u["target_text"]):
+        return ""
+    day = sv.parse_day(t.u["date_text"], t.now)
+    if not day or "date" not in day:
+        return ""
+    found = sv.find_targets(t.doc, now=t.now, operation=operation, target_text=t.u["target_text"])
+    if found["status"] != "single" or "recent_history" in found["basis"]:
+        return ""
+    item = found["matches"][0]
+    start, end = sv.interval(item)
+    if end <= t.now or item in sv.schedules_on(t.doc, date.fromisoformat(day["date"])):
+        return ""
+    t.rule("schedule_on_another_day_noted")
+    return f" 참고로 {day['label']}에는 그 일정이 없어요. '{item['title']}'은(는) {when_text(start, t.now)}에 있어요."
+
+
+def conditional_unsupported(t: Turn, operation: str, condition: str = "날씨 조건") -> None:
+    """조건부 등록·취소·완료 미지원 안내 (일정은 바꾸지 않음). condition: 안내에 쓸 조건 이름"""
     t.rule("conditional_operation_not_supported")
     word = sv.OPERATION_WORDS[operation]
-    reply(t, f"날씨 조건에 따라 일정을 {word}하는 기능은 아직 없어서 일정은 바꾸지 않았어요. "
-             f"조건 없이 {word}하시려면 다시 말씀해 주시고, 날씨가 걱정되시면 '비가 오면 시간을 바꿀까?'처럼 물어봐 주세요.",
+    note = other_day_note(t, operation)
+    reply(t, f"{condition}에 따라 일정을 {word}하는 기능은 아직 없어서 일정은 바꾸지 않았어요. "
+             f"조건 없이 {word}하시려면 다시 말씀해 주시고, 날씨가 걱정되시면 '비가 오면 시간을 바꿀까?'처럼 물어봐 주세요.{note}",
           "schedule_condition_unsupported")
 
 
@@ -2258,6 +2952,26 @@ def _dispatch(t: Turn, mode: str) -> None:
         if recovered:
             t.u = u = dict(u, city_text=recovered, **{k: "" for k in TEXT_FIELDS if k != "city_text"})
             t.rule("city_answer_recovered_from_user_text")
+    # 1-0. (7-6 BUG-03 보완) 일정 상담에서 물어본 중에 외출 문의가 오면 그 질문의 대답으로 잇기 전에 같은 외출인지 본다.
+    # (물음표가 없으면 문장 속 시각 때문에 짧은 대답으로 이어져, 모델이 일정이 아니라고 봐도 엉뚱한 카드가 됐다)
+    # - 다른 곳·활동(취소·완료는 모든 외출 문의): 모델 분류와 관계없이 A로 넘긴다. 물어본 질문은 남겨, 다음에 시각을 말하면 이어서 처리한다.
+    # - 불명확: 모델이 일정이 아니라고 봤으면 그대로 A로 넘기고, 아니면 아무것도 반영하지 않고 물어본 것만 다시 묻는다.
+    compared = compare_asked(t, draft)
+    if draft and (compared == "other" or (compared == "unclear" and (operation == "other" or mode == "recheck"))):
+        t.rule("other_outing_inquiry_not_an_answer")
+        if mode != "handoff":
+            return hand_off(t)
+        return reply(t, inquiry_guide(u), "schedule_kept", keep_draft=True)
+    if draft and compared == "unclear":
+        t.rule("outing_place_unclear_asked")
+        question = draft["question"].removeprefix(UNCLEAR_LEAD) or "어떤 일정을 말씀하시는지 다시 알려 주세요."
+        return ask(t, draft, draft["awaiting"], UNCLEAR_LEAD + question)
+    # 1-0-1. (7단계 BUG 5단계) 명확히 거절한 날짜·시각은 모델의 분류와 값에 관계없이 먼저 빼고 다른 값을 묻는다.
+    if guard_refusal(t, draft):
+        return
+    # 1-0-2. (추가 측정 N4) 요청하는 말 없이 모델만 다른 일정으로 봤으면, 묻던 일정을 바꾸기 전에 유지하고 다른 값을 묻는다.
+    if draft and unrequested_other(t, draft, operation) and guard_unclear_value(t, draft, unrequested=True):
+        return
     if draft:
         checkable = draft["awaiting"] in ("time", "date", "target", "confirm", "city", "title", "duration") + CONFIRM_KINDS
         confirming = draft["awaiting"] in CONFIRM_KINDS
@@ -2299,10 +3013,28 @@ def _dispatch(t: Turn, mode: str) -> None:
     if u["multiple_requests"] and operation in CHANGE_OPERATIONS:
         t.notices.append("한 번에 하나씩 처리할게요. 나머지 요청은 이 일이 끝난 뒤 다시 말씀해 주세요.")
 
+    # 1-1. (7-6 BUG-09 보완) 초안이 없는데 동의하는 말뿐이면 무엇에 대한 대답인지 알 수 없다. 모델이 직전 대화나 일정 목록을 보고
+    # 일정 작업으로 해석해도 시작하지 않는다. 물어본 질문이 있으면(초안 있음) 기존처럼 그 질문의 대답으로 처리한다.
+    if not draft and operation != "other" and bare_answer(t.message):
+        t.rule("bare_answer_without_question")
+        return reply(t, BARE_ANSWER_TEXT, "schedule_kept")
+    # 1-2. (7-6 BUG-03 보완) 기다리는 질문이 없는데 외출해도 되는지 묻는 말을 모델이 변경·등록·취소·완료로 분류하면 카드·초안을 만들지 않는다.
+    # A가 아직 이 말에 답하지 않았거나(continue) 이미 답했으면(recheck) A로 넘기고, A가 일정으로 넘긴 말이면 다시 묻는 방법을 알린다.
+    # (handoff에서 다시 넘기면 한 턴 1회 넘김 제한 때문에 그래프가 이유 없이 되묻기만 하므로 여기서 안내한다)
+    if not (draft and draft["awaiting"]) and inquiry_not_request(t.message, operation):
+        t.rule("outing_inquiry_not_schedule_request")
+        if mode != "handoff":
+            return hand_off(t)
+        return reply(t, inquiry_guide(u), "schedule_kept")
+
+    # 1-3. (7단계 BUG 5단계) 날짜·시각을 말했지만 동의인지 거절인지 분명하지 않으면, 쓰기 전에 확인 단계 LLM이 뜻을 고른다.
+    if t.draft and operation in ("create", "update") and guard_unclear_value(t, t.draft):
+        return
+
     awaiting_cancel = bool(t.draft) and t.draft["awaiting"] == "cancel_confirm"
     # 2. 작업 고르기. 재확인(recheck)으로 온 경우는 일정 변경 요청일 때만 일정 답변을 쓰고, 나머지는 3단계 답변을 그대로 쓴다.
     # (5-6 D34 보완) 날씨 조건·위임 확인 질문의 대답은 '아니'·조건부 표기라도 처리 함수에서 확인 단계로 판단한다(단순 '아니'로 요청을 버리지 않음).
-    answering = bool(t.draft) and t.draft["awaiting"] in ("weather_condition", "delegate_confirm")
+    answering = bool(t.draft) and t.draft["awaiting"] in SETTLE_KINDS
     if request_mode == "negated" and operation != "other" and not answering:
         if mode == "recheck":
             t.state["draft"] = None
@@ -2316,6 +3048,14 @@ def _dispatch(t: Turn, mode: str) -> None:
         return hand_off(t)
     # (검토 보완) 날씨 조건부 판단은 시각 변경(update)에만 있다. 조건부 등록·취소·완료를 조건 없이 제안하지 않는다.
     # '비 오면 취소해 줘'를 모델이 request로 분류해도, 취소·완료에 날씨 선호가 붙어 있으면 조건부로 본다.
+    # (7-6 BUG-03 보완) 외출해도 되는지·안전한지에 따라(또는 먼저 확인하고) 일정을 바꾸는 기능은 없다. 모델이 조건을 빠뜨리고
+    # 일반 등록·변경·취소·완료로 분류해도 조건 없는 카드를 만들지 않는다. 확인 질문의 대답에서 말해도 같다.
+    # 등록해 달라는 말을 변경으로 분류했으면 안내는 등록으로 한다. A가 이미 답한 질문(recheck)은 아래에서 그 답을 그대로 쓴다.
+    if operation in CHANGE_OPERATIONS and not (mode == "recheck" and request_mode == "question") \
+            and unsupported_condition(t, operation, request_mode):
+        t.rule("outing_condition_not_supported")
+        wanted = "create" if operation == "update" and SAVE_REQUEST_MARKS.search(t.message) else operation
+        return conditional_unsupported(t, wanted, "외출해도 되는지")
     if not answering and operation in ("create", "cancel", "complete") and (
             request_mode == "conditional" or (operation != "create" and u["preferences"])):
         return conditional_unsupported(t, operation)
