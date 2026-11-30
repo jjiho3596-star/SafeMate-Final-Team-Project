@@ -29,6 +29,7 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_BYTES = 64 * 1024   # ui_backend와 같은 값: 넘는 요청은 보내지 않는다
 MAX_TEXT = 2000                 # ui_backend와 같은 값: send 문장 길이 통신 상한
 MAX_MESSAGE_LENGTH = 600        # 공통 입력 계약(백엔드가 다시 검사)
+MAX_CLOSED_SCREENS = 32         # 닫힌 화면의 기억을 남겨 두는 최대 개수
 PANEL_READS = 3                 # 읽는 동안 화면이 바뀌었을 때 패널을 읽는 최대 횟수 (첫 읽기 포함)
 ALIVE_GAP = 15.0           # 생존 신호가 이 시간 이상 끊기면 백엔드 무응답
 READ_TIMEOUT = 30.0        # 읽기 작업(패널 등) 대기 상한
@@ -275,6 +276,7 @@ class _Screen:
         self.vm: dict[str, Any] | None = None
         self.in_flight = False
         self.unconfirmed: dict[str, Any] | None = None
+        self.closed = False            # 화면 연결이 끊겼다고 알려짐 (다시 쓰면 해제)
 
 
 class BackendController:
@@ -298,6 +300,7 @@ class BackendController:
         with self.screens_lock:
             screen = self.screens.setdefault(session, _Screen())
         with screen.lock:
+            screen.closed = False
             if screen.vm is None or (vm.get("rev") or 0) >= (screen.vm.get("rev") or 0):
                 screen.vm = vm
 
@@ -535,10 +538,16 @@ class BackendController:
                 "stale": self._is_old(session, result)}
 
     def close_session(self, session: str) -> None:
+        """화면 연결이 끊김. 잠깐 끊긴 것일 수 있으므로 기억(특히 결과 미확인 잠금)은 바로 지우지 않고,
+        처리 중·결과 미확인이 아닌 닫힌 화면만 오래된 것부터 상한까지 줄인다."""
         if not session:
             return
         with self.screens_lock:
-            self.screens.pop(session, None)
+            if session in self.screens:
+                self.screens[session].closed = True
+            idle = [key for key, s in self.screens.items() if s.closed and not s.in_flight and s.unconfirmed is None]
+            for key in idle[:max(0, len(idle) - MAX_CLOSED_SCREENS)]:
+                del self.screens[key]
         try:
             self.client.submit("close_session", {"session_id": session})
         except BackendGone:

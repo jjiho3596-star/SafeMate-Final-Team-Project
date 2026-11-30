@@ -292,6 +292,8 @@ html, body { margin: 0; background: var(--sm-bg); }
 .gradio-container input:focus-visible, .gradio-container a:focus-visible, .gradio-container summary:focus-visible {
   outline: 2px solid var(--sm-accent) !important; outline-offset: 2px !important;
 }
+/* 키보드로 스크롤할 때 포커스를 받는 영역(대화 목록·카드 내용·패널 등): 잘리지 않게 안쪽에 테두리를 그린다. (7-6) */
+.gradio-container div:focus-visible { outline: 2px solid var(--sm-accent) !important; outline-offset: -2px !important; }
 
 /* %% 13. PC 확대 대응
    900~1199px: 사이드바·패널 폭 축소 / 900px 미만(200% 확대 등)·높이 500px 미만: 고정 높이를 풀고 페이지 세로 스크롤 허용 */
@@ -402,3 +404,31 @@ html, body { margin: 0; background: var(--sm-bg); }
 #sm-dev .label-wrap > span:first-child, #sm-reset .label-wrap > span:first-child { font-size: calc(16px * var(--sm-scale)) !important;
   font-weight: 600 !important; color: var(--sm-text) !important; }
 #sm-dev .label-wrap .icon, #sm-reset .label-wrap .icon { color: var(--sm-text-muted) !important; }
+
+/* %% 15. 낮은 창의 승인 카드 (7-6 브라우저 점검, 2026-11-30)
+   - 1366×768을 125%로 확대하면 실제 화면은 약 1093×512다. 이때 카드 높이 상한(66%)이 머리·안내·버튼의 최소 높이보다 작아
+     승인 버튼이 카드 밖으로 나와 입력창과 겹쳤다.
+   - 높이 500~699px(화면 배율 때문에 생기는 소수 높이 포함)에서만 상한을 없애고 카드 내용 부분만 줄여서 스크롤한다. 700px 이상은 승인된 디자인 그대로다.
+   - 빈 안내 영역의 높이와 바깥 여백을 줄여, 버튼·모의 기록 안내·입력창이 겹치지 않고 함께 보이게 한다. */
+@media (min-width: 900px) and (min-height: 500px) and (max-height: 699.98px) {
+  #sm-main:has(.sm-card-title) { padding-top: 4px; padding-bottom: 4px; gap: 2px; }
+  #sm-main:has(.sm-card-title) #sm-notice:not(:has(.sm-notice)) { display: none !important; }
+  #sm-chat.sm-chat-with-card { min-height: 24px; }
+  #sm-card-box { flex: 0 0 auto !important; max-height: none; padding: 6px 16px; gap: 2px; }
+  /* Gradio HTML 틀의 위아래 여백(부분마다 10px)과 인용문 여백(24px)을 줄여, 보호자에게 보낼 문장이 스크롤 없이 먼저 보이게 한다. */
+  #sm-card-head .html-container, #sm-card-body .html-container, #sm-card-foot .html-container { padding-top: 0 !important; padding-bottom: 0 !important; }
+  #sm-card-body .sm-card-label { margin-top: 0; margin-bottom: 2px; }
+  #sm-card-body .sm-card-message { margin: 0 0 var(--sm-space-1) !important; }
+  #sm-card-body { flex: 0 1 auto; min-height: 56px; max-height: max(80px, calc(100vh - 450px)) !important; }
+}
+/* 왼쪽 메뉴: 창이 낮아도 항목을 누르지(줄이지) 않고, 모자라면 메뉴 영역이 스크롤된다. */
+#sm-sidebar > * { flex-shrink: 0 !important; }
+/* 결과 미확인 화면('처리 결과 확인' 버튼이 있을 때만): 먼저 봐야 할 안내를 확인 버튼 바로 아래로 올리고 카드 내용을 줄인다.
+   이때 승인·보내기는 잠겨 있으므로, 아주 낮은 창에서는 입력창을 가운데 영역 스크롤로 볼 수 있으면 된다(겹치지는 않음). */
+@media (min-width: 900px) and (min-height: 500px) and (max-height: 799.98px) {
+  #sm-main:has(#sm-refresh) { gap: 4px; }
+  #sm-main:has(#sm-refresh) #sm-chat.sm-chat-with-card { min-height: 24px; }
+  #sm-main:has(#sm-refresh) #sm-card-box { order: 1; flex: 0 0 auto !important; max-height: none; }
+  #sm-main:has(#sm-refresh) #sm-composer { order: 2; }
+  #sm-main:has(#sm-refresh) #sm-card-body { flex: 0 1 auto; min-height: 56px; max-height: 56px !important; }
+}

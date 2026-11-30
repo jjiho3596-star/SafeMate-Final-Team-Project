@@ -224,6 +224,7 @@ class SessionRegistry:
         if self.runtime.error or not self.runtime.device and self.app_factory == self._create_app:
             return self._unavailable_vm()
         self.cleanup()
+        self.cleanup(make_room=True)      # 상한이 찼을 때만: 이미 닫힌 화면을 오래된 것부터 정리한다
         with self.guard:
             if len(self.sessions) >= MAX_SESSIONS:
                 return {**self._unavailable_vm(), "status": {"level": "unavailable",
@@ -261,14 +262,30 @@ class SessionRegistry:
             session.closed_at = now_kst()
         return {"ok": True}
 
+    @staticmethod
+    def _touch(session: DemoSession) -> None:
+        """화면이 이 세션을 쓰고 있다: 잠깐 끊겨 '닫힘'으로 알려졌더라도 닫힘 표시를 없앤다."""
+        session.last_seen, session.closed_at = now_kst(), None
+
     # %% 3-3. 정리: 이 실행이 만든 세션 폴더만, 처리 중·읽는 중이 아닌 세션만 지운다.
-    def cleanup(self) -> list[str]:
+    def cleanup(self, *, make_room: bool = False) -> list[str]:
+        """기본: 유예 시간이 지난 세션을 지운다.
+        make_room=True: 세션 수 상한이 찼을 때만, 이미 닫힌 화면을 먼저 닫힌 순서로 자리가 하나 날 때까지 지운다.
+        (새로고침을 여러 번 해도 새 화면이 열리게 하고, 열려 있는 화면은 지우지 않는다)"""
         now = now_kst()
         removed: list[str] = []
         with self.guard:
-            for sid, s in list(self.sessions.items()):
-                expired = (s.closed_at and now - s.closed_at > CLOSED_GRACE) or now - s.last_seen > IDLE_LIMIT
-                if expired and s.readers == 0 and s.lock.acquire(blocking=False):
+            if make_room:
+                closed = sorted((s.closed_at, sid) for sid, s in self.sessions.items() if s.closed_at)
+                targets = [sid for _, sid in closed]
+            else:
+                targets = [sid for sid, s in self.sessions.items()
+                           if (s.closed_at and now - s.closed_at > CLOSED_GRACE) or now - s.last_seen > IDLE_LIMIT]
+            for sid in targets:
+                if make_room and len(self.sessions) < MAX_SESSIONS:
+                    break
+                s = self.sessions[sid]
+                if s.readers == 0 and s.lock.acquire(blocking=False):
                     try:
                         del self.sessions[sid]
                         removed.append(sid)
@@ -290,7 +307,7 @@ class SessionRegistry:
         if not session.lock.acquire(blocking=False):
             return None, self.view(session, notice=TEXT["busy"], keep_input=text)
         try:
-            session.last_seen = now_kst()
+            self._touch(session)
             if not isinstance(token, str) or not hmac.compare_digest(token, session.token):
                 # 직전에 접수한 같은 문장의 두 번째 제출(Enter+클릭)은 조용히 무시한다.
                 if text is not None and token == session.previous_token and text == session.previous_text:
@@ -499,15 +516,20 @@ class SessionRegistry:
     # %% 3-8. 읽기 전용: 세션 화면·패널
     def session_view(self, session_id: Any) -> dict[str, Any]:
         session = self.get(session_id)
-        return self.view(session) if session else {**self._unavailable_vm(),
-                                                   "status": {"level": "unavailable", "text": TEXT["session_missing"]}}
+        if session is None:
+            return {**self._unavailable_vm(), "status": {"level": "unavailable", "text": TEXT["session_missing"]}}
+        self._touch(session)
+        return self.view(session)
 
     def panel(self, session_id: Any, kind: Any, day: Any = None, ref: Any = None) -> dict[str, Any]:
-        session = self.get(session_id)
+        # 세션 찾기와 '읽는 중' 표시를 같은 잠금 안에서 한다. (그 사이에 정리되어 지워진 폴더를 읽는 일 방지)
+        with self.guard:
+            session = self.sessions.get(session_id) if isinstance(session_id, str) else None
+            if session is not None:
+                session.readers += 1
         if session is None:
             return {"panel": None, "rev": 0, "generation": 0}
-        with self.guard:
-            session.readers += 1
+        self._touch(session)
         try:
             # 번호를 데이터보다 먼저 읽는다. 읽는 도중 바뀌면 번호가 낮게 남아 화면이 다시 읽는다.
             rev, generation = session.rev, session.generation

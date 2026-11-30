@@ -138,6 +138,10 @@ PREVIEW_STATES: dict[str, dict[str, Any]] = {
                     notice="보낸 문장은 입력창에 남겨 두었어요. 고쳐서 다시 보낼 수 있어요.", input_text="내일 날씨는?",
                     latest_evidence=LATEST_EV),
     "입력 안내(빈 입력)": _vm(messages=CHAT, card=CARD_SCHEDULE, notice="보낼 내용을 입력해 주세요. 확인 카드는 그대로 있어요."),
+    # 실제 화면(ui_client)의 시간 초과 안내와 같은 문장: 카드·확인 버튼·두 줄 안내가 함께 보이는 가장 빽빽한 화면
+    "결과 미확인(확인 버튼)": _vm(messages=HELP_CHAT, card=CARD_HELP, busy=True, token="", needs_refresh=True,
+                           notice="결과를 아직 받지 못했어요(결과 미확인). 같은 요청을 다시 보내지 않았어요. "
+                                  "잠시 뒤 ‘처리 결과 확인’을 누르면 실제 상태를 볼 수 있어요."),
     "일부 기능 제한": _vm(status=STATUS_PARTIAL),
     "실행할 수 없음": _vm(status=STATUS_DOWN),
 }

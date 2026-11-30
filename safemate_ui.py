@@ -40,6 +40,12 @@ FONT_JS = """(v) => {
   document.documentElement.dataset.smSize = map[v] || "base";
   return v;
 }"""
+# 패널을 닫으면 '닫기' 버튼이 사라져 키보드 포커스가 페이지 처음으로 돌아간다. 사라지기 전에 지금 선택된 메뉴로 옮긴다.
+CLOSE_FOCUS_JS = """() => {
+  const active = document.querySelector("#sm-sidebar button.sm-nav-active");
+  if (active) active.focus();
+  return [];
+}"""
 PANEL_TITLES = {"schedule": "내 일정", "records": "도움 요청 기록", "evidence": "답변 근거", "guide": "사용 안내"}
 NAV_KEYS = ("chat", "schedule", "records", "guide")
 INPUT_PLACEHOLDER = "질문을 입력하세요 · Enter 보내기 · Shift+Enter 줄바꿈"
@@ -432,9 +438,7 @@ def build_ui(controller: Any, *, preview: bool = False,
     """controller: open_session·send·press·end_consultation·new_conversation·reset_demo·panel (7-5에서 close_session 등 추가)"""
     with gr.Blocks(analytics_enabled=False, title="SafeMate", fill_height=True, fill_width=True) as demo:
         # 1. 판정·세션 값: 세션 id는 gr.State(문자열만), 토큰·카드 id는 클릭 시점 값이 전달되는 숨은 Textbox
-        # 탭을 닫아 Gradio가 이 화면의 상태를 지울 때 백엔드 세션에 '닫힘'을 알린다(정리는 유예 시간 뒤).
-        close_cb = getattr(controller, "close_session", None)
-        sid = gr.State("", delete_callback=close_cb) if callable(close_cb) else gr.State("")
+        sid = gr.State("")
         panel_kind = gr.State("")
         panel_gen = gr.State(0)          # 열려 있는 패널을 읽은 대화 세대(generation)
         gen_state = gr.State(0)          # 화면에 마지막으로 그린 대화 세대. 다르면 이전 대화의 패널이므로 닫는다.
@@ -587,12 +591,29 @@ def build_ui(controller: Any, *, preview: bool = False,
                  "api_visibility": "private"}
         local = {"queue": False, "api_visibility": "private", "show_progress": "hidden"}
 
+        # 화면(탭)을 닫거나 새로고침하면 그 화면의 세션에 바로 '닫힘'을 알린다(실제 정리는 백엔드가 유예 시간 뒤).
+        # gr.State의 delete_callback은 탭을 닫고 1시간 뒤에야 불려 쓰지 않는다(Gradio 6.32.0에서 확인).
+        close_session = getattr(controller, "close_session", None)
+        page_sessions: dict[str, str] = {}      # Gradio 화면 식별값(session_hash) → 세션 id ("" = 여는 중)
+
+        def on_unload(request: gr.Request) -> None:
+            session = page_sessions.pop(request.session_hash or "", "")
+            if session and callable(close_session):
+                close_session(session)
+
         def on_load(request: gr.Request):
+            page = request.session_hash or ""
+            page_sessions[page] = ""
             session, vm = controller.open_session(request)
+            if page in page_sessions:
+                page_sessions[page] = session
+            elif session and callable(close_session):
+                close_session(session)          # 세션을 여는 동안 화면이 이미 닫힘
             shown = {sid: session, **render_all(vm)}
             return {**shown, **render_panel_out(vm.get("panel"), set_day=True)} if preview else shown
 
         demo.load(on_load, None, [sid, *all_out, *(panel_out if preview else [])], **change)
+        demo.unload(on_unload)
 
         for button, question in zip(suggest_buttons, SUGGESTIONS):
             button.click(lambda q=question: q, None, msg, **local)
@@ -649,7 +670,8 @@ def build_ui(controller: Any, *, preview: bool = False,
         evidence_latest.click(open_panel("evidence"), [sid, sched_day], panel_out, **panel_lane)
         chat.select(open_evidence_for, [sid, messages_state], panel_out, **panel_lane)
         for closer in (nav["chat"], panel_close):     # 닫기도 같은 줄에서: 먼저 누른 열기의 늦은 응답보다 항상 나중에 반영
-            closer.click(lambda: render_panel_out(None), None, panel_out, show_progress="hidden", **panel_lane)
+            closer.click(lambda: render_panel_out(None), None, panel_out, show_progress="hidden",
+                         js=CLOSE_FOCUS_JS if closer is panel_close else None, **panel_lane)
         font.input(None, font, None, js=FONT_JS, **local)
         reset_ask.click(lambda: gr.Row(visible=True), None, reset_confirm, **local)
         reset_no.click(lambda: gr.Row(visible=False), None, reset_confirm, **local)
@@ -672,6 +694,7 @@ def build_ui(controller: Any, *, preview: bool = False,
 # %% 8. 실행
 # 핵심 요약: 127.0.0.1 전용, 공유 링크 없음, 파일 제공 경로 없음, 하단 API 링크 숨김.
 def launch(demo: gr.Blocks, *, port: int = 7860, blocked: Iterable[Path] = ()) -> None:
-    demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=False,
+    # quiet: 터미널에 나오는 Gradio 기본 안내(공개 링크 만들기 권유)를 끈다. 주소는 app.py가 안내한다.
+    demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=False, quiet=True,
                 footer_links=[], max_file_size="1mb", blocked_paths=[str(p) for p in blocked],
                 theme=build_theme(), css_paths=[CSS_PATH])
