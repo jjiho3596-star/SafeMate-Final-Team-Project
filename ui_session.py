@@ -13,6 +13,8 @@
 - 승인 처리 중 오류가 나면 저장 기록을 읽기만 해서 저장됨·없음·결과 미확인을 구분한다(다시 실행하지 않음).
 - 화면에 보낼 값은 JSON으로 바꿀 수 있는 dict(화면 모델)이고, 근거·날씨·개발자 정보는 화이트리스트로 골라 담는다.
   모델의 원문 프롬프트·LLM 응답 원문·절대 경로·환경변수 값은 담지 않는다.
+- (8단계) GPU 확인을 켠 경우에만, 새 질문 전후에 모델이 GPU에 있는지 본다. 질문 전에 문제가 있으면 그래프를 부르지 않고
+  카드·토큰·입력을 그대로 둔다. 실행기가 GPU 추론을 다시 확인한 뒤에만 차단을 푼다.
 """
 
 # %% 공통 라이브러리와 설정값
@@ -33,6 +35,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+import b_living
+import device_utils as du
 import living_rag
 import outing_decision as od
 import safemate_app
@@ -73,6 +77,10 @@ TEXT = {
     "card_changed": "확인 카드가 바뀌어 이 버튼은 처리하지 않았어요. 지금 보이는 카드에서 다시 골라 주세요.",
     "unavailable": "프로그램을 준비하지 못해 지금은 사용할 수 없어요.",
     "reset_done": "시연 데이터를 처음 상태로 되돌렸어요. 새 대화를 시작합니다.",
+    "gpu_blocked": "AI가 GPU에서 실행되는지 다시 확인해야 해요. 이번 요청은 보내지 않았어요. "
+                   "SafeMate 상태 창에서 확인이 끝나면 다시 보내 주세요.",
+    "gpu_after": "답변을 처리한 뒤 AI가 GPU에 있는지 확인하지 못했어요. 확인이 끝날 때까지 새 질문을 잠시 멈춰요. "
+                 "SafeMate 상태 창을 확인해 주세요.",
 }
 
 
@@ -109,6 +117,58 @@ def day_text(day: date) -> str:
     return f"{day.month}월 {day.day}일 ({WEEKDAYS[day.weekday()]})"
 
 
+# %% 0. (8단계) A·B 서버 설정과 GPU 차단
+# 핵심 요약: 설정과 적재 위치를 읽기만 한다. 추론하지 않으며, 적재 위치만으로 GPU 추론을 확인했다고 보지 않는다.
+def ollama_targets() -> dict[str, Any]:
+    """A와 B가 실제로 쓸 {"url", "model", "num_ctx"}. 설정이 잘못됐으면 None"""
+    try:
+        a_settings = od.ollama_settings()
+        a = {"url": a_settings["server"].geturl().rstrip("/"), "model": a_settings["model"], "num_ctx": a_settings["num_ctx"]}
+    except od.DecisionError:
+        a = None
+    try:
+        url, model = b_living._local_ollama_config()
+        b = {"url": url, "model": model, "num_ctx": b_living._ollama_options()["num_ctx"]}
+    except ValueError:
+        b = None
+    return {"a": a, "b": b}
+
+
+def model_state() -> str:
+    """모델의 적재 상태(device_utils.classify_ps의 state). 추론은 하지 않는다."""
+    try:
+        settings = od.ollama_settings()
+        return du.classify_ps(*du._get_json(settings, "/api/ps"), settings["model"])["state"]
+    except Exception as error:  # noqa: BLE001 - 확인하지 못하면 GPU에 있다고 보지 않는다
+        log(f"모델 적재 상태 확인 오류: {type(error).__name__}")
+        return "check_failed"
+
+
+class GpuGuard:
+    """새 질문을 막을지 정한다. 변경 작업 줄(스레드 1개)에서만 부르므로 확인과 처리 순서가 섞이지 않는다."""
+
+    def __init__(self, probe: Callable[[], str] = model_state, on_lock: Callable[[str], None] | None = None):
+        self.probe, self.on_lock = probe, on_lock
+        self.reason: str | None = None            # None이 아니면 새 질문을 막는다
+
+    def check(self) -> bool:
+        """모델 전체가 GPU 메모리에 있으면 True. 아니면 막고 실행기에 한 번 알린다(막힌 뒤에는 다시 확인하지 않음)."""
+        if self.reason is None:
+            state = self.probe()
+            if state != "gpu_memory_full":
+                self.reason = state
+                log(f"GPU 확인이 필요해 새 질문을 막았어요: {state}")
+                if self.on_lock:
+                    self.on_lock(state)
+        return self.reason is None
+
+    def unlock(self) -> dict[str, Any]:
+        """실행기가 GPU 추론을 다시 확인한 뒤에만 부른다. 풀기 직전에 적재 상태를 한 번 더 본다."""
+        state = self.probe()
+        self.reason = None if state == "gpu_memory_full" else state
+        return {"unlocked": self.reason is None, "state": state}
+
+
 # %% 1. 프로그램 전체 준비 상태
 # 핵심 요약: 시작할 때 한 번 create_app으로 장치·B 색인·Ollama를 점검한다. 결과는 쉬운 상태(화면)와 상세(개발자 정보)로 나눈다.
 @dataclass
@@ -117,6 +177,7 @@ class UiRuntime:
     report: dict[str, Any] = field(default_factory=dict)
     error: str | None = None                  # 실행 불가 이유
     run_id: str = field(default_factory=lambda: time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:6])
+    gpu_guard: GpuGuard | None = None         # (8단계) GPU 확인을 켠 경우에만 있다
 
     @classmethod
     def start(cls, requested_device: str = "auto", *, include_ollama: bool = True) -> "UiRuntime":
@@ -147,6 +208,15 @@ class UiRuntime:
         if problems:
             return {"level": "partial", "text": " · ".join(problems) + ". 잠시 뒤 다시 시도해 주세요."}
         return {"level": "ok", "text": ""}
+
+    def facts(self) -> dict[str, Any]:
+        """(8단계) 실행기가 확인할 값: 시작할 때 실제로 계산한 임베딩 장치, A와 B의 Ollama 설정"""
+        selection = (self.report.get("a") or {}).get("selection") or {}
+        details = selection.get("details") or {}
+        return {"embedding": {"requested": selection.get("requested"), "selected": selection.get("selected"),
+                              "details": {key: details.get(key) if key == "dimensions" else str(details.get(key))
+                                          for key in ("weights", "token_input", "token_output", "embedding", "dimensions")}},
+                "targets": ollama_targets()}
 
     def runtime_rows(self) -> list[tuple[str, Any]]:
         """개발자 정보 '실행 환경' 묶음 (측정하지 않은 값은 None → 화면에서 '미확인')"""
@@ -362,11 +432,16 @@ class SessionRegistry:
             if len(stripped) > sg.MAX_MESSAGE_LENGTH:
                 return self.view(session, notice=TEXT["too_long"].format(limit=sg.MAX_MESSAGE_LENGTH, count=len(stripped)),
                                  keep_input=text)
+            # (8단계) 모델이 GPU에 없으면 접수하지 않는다. 토큰·카드·입력은 그대로 남는다.
+            guard = self.runtime.gpu_guard
+            if guard and not guard.check():
+                return self.view(session, notice=TEXT["gpu_blocked"], keep_input=text)
             self._accept(session, text)
             # 2. 공개 함수 1회 호출 (승인 대기 중이면 그래프가 이전 제안을 취소하고 새 질문을 처리한다)
             started = time.perf_counter()
             view = sg.send_message(session.app.graph, session.thread_id, stripped)
             elapsed = time.perf_counter() - started
+            gpu_notice = self._gpu_notice()
             # 3. 턴 기록
             session.messages.append({"role": "user", "kind": "answer", "text": stripped})
             notice = view.get("notice")
@@ -374,7 +449,7 @@ class SessionRegistry:
                 session.messages.append({"role": "assistant", "kind": "error", "text": view.get("answer") or notice})
                 session.dev = self._dev(session, view, elapsed, error=True)
                 self._set_card(session, view)
-                return self._done(session, keep_input=text)
+                return self._done(session, notice=gpu_notice, keep_input=text)
             if notice == sg.CANCELLED:
                 session.messages.append({"role": "assistant", "kind": "notice", "text": sg.CANCELLED})
             last = self._last_result(session)
@@ -391,13 +466,18 @@ class SessionRegistry:
             session.messages.append(message)
             session.dev = self._dev(session, view, elapsed, last=last)
             self._set_card(session, view)
-            return self._done(session, keep_input="")
+            return self._done(session, notice=gpu_notice, keep_input="")
         except Exception as error:  # noqa: BLE001 - 예외를 성공처럼 보이지 않게 오류 답변으로 남긴다
             log(f"send 처리 오류: {type(error).__name__}: {scrub(error)}")
             session.messages.append({"role": "assistant", "kind": "error", "text": sg.SAFE_ANSWER})
-            return self._done(session, keep_input=text)
+            return self._done(session, notice=self._gpu_notice(), keep_input=text)
         finally:
             self._release(session)
+
+    def _gpu_notice(self) -> str | None:
+        """(8단계) 답변을 처리한 뒤 모델이 GPU에 없으면 안내 문장. 이미 끝난 요청은 되돌리거나 다시 보내지 않는다."""
+        guard = self.runtime.gpu_guard
+        return None if guard is None or guard.check() else TEXT["gpu_after"]
 
     # %% 3-6. 승인·거절
     def press(self, session_id: Any, token: Any, action_id: Any, decision: Any) -> dict[str, Any]:

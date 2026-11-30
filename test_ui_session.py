@@ -5,6 +5,7 @@
 - C층: 실제 그래프 + 가짜 A·B·일정 상담 함수 + 실제 일정 저장소·B 모의 기록 함수(임시 폴더) → 승인·거절 결과를 파일과 대조
 - K층: 같은 토큰 2회, 이전 토큰, 다른 세션 토큰, 오래된 카드, 동시 승인·거절, 새 대화·초기화 뒤 이전 이벤트, 정리 경쟁
 - P층: ui_backend 통신(작업 목록·인자 검사·잘못된 JSON·요청 번호 중복·출력 섞임·크기 상한)과 실제 자식 프로세스 왕복
+- L층: (8단계) 모델이 GPU에 없을 때 새 질문 차단·해제, 카드·토큰·입력 유지, A·B 설정 확인 (가짜 상태 사용)
 실행: .venv-xpu\\Scripts\\python.exe test_ui_session.py -v
 """
 
@@ -22,6 +23,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import b_living
 import safemate_app
@@ -711,6 +713,193 @@ class P_Process(unittest.TestCase):
         proc.stdin.close()
         self.assertEqual(proc.wait(timeout=30), 0)
         proc.stdout.close()
+
+
+# %% L층: (8단계) GPU 확인과 새 질문 차단
+# 핵심 요약: 모델이 GPU에 없으면 그래프를 부르기 전에 막는다. 이때 카드·토큰·입력은 그대로 남고, 승인 버튼은 계속 쓸 수 있다.
+FULL = "gpu_memory_full"
+NOT_ON_GPU = ("not_loaded", "no_gpu_memory", "gpu_memory_partial", "server_unreachable", "response_error",
+              "invalid_values", "check_failed")
+
+
+class L_GpuGuard(SessionCase):
+    def guard(self, *states: str) -> us.GpuGuard:
+        """정한 순서대로 상태를 돌려주는 GPU 확인. 마지막 상태는 계속 쓴다."""
+        self.states, self.probed, self.locked = list(states), 0, []
+
+        def probe() -> str:
+            self.probed += 1
+            return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        self.runtime.gpu_guard = us.GpuGuard(probe, self.locked.append)
+        return self.runtime.gpu_guard
+
+    def test_L01_off_by_default(self):
+        """L-01 옵션을 쓰지 않으면 GPU 확인을 하지 않고 기존과 같이 답한다"""
+        self.assertIsNone(us.UiRuntime().gpu_guard)
+        reg = self.registry(a_results=[tg.a_result(1)])
+        vm = reg.open_session()
+        with mock.patch.object(us, "model_state", side_effect=AssertionError("확인하면 안 됨")):
+            done = reg.send(vm["session_id"], vm["token"], "오늘 날씨")
+        self.assertIsNone(done["notice"])
+        self.assertEqual([m["role"] for m in done["messages"]], ["user", "assistant"])
+
+    def test_L02_blocked_before_graph_and_screen_is_kept(self):
+        """L-02 GPU에 없으면 그래프 호출 0회. 카드·토큰·rev·대화·입력은 그대로이고, 실행기에는 한 번만 알린다"""
+        for state in NOT_ON_GPU:
+            with self.subTest(state=state):
+                self.runtime.gpu_guard = None
+                reg = self.registry(a_results=A_TO_B, b_results=[help_result()])
+                sid, before = self.help_flow(reg)
+                self.guard(state)
+                with mock.patch.object(us.sg, "send_message", side_effect=AssertionError("그래프를 부르면 안 됨")) as send:
+                    for _ in range(2):
+                        vm = reg.send(sid, before["token"], "  다른 질문이에요  ")
+                self.assertEqual(send.call_count, 0)
+                for key in ("token", "rev", "generation", "messages", "card"):
+                    self.assertEqual(vm[key], before[key])
+                self.assertEqual((vm["notice"], vm["input_text"], vm["busy"]),
+                                 (us.TEXT["gpu_blocked"], "  다른 질문이에요  ", False))
+                self.assertEqual((self.locked, self.probed), ([state], 1))
+                self.assertIsNotNone(sg.waiting_action(reg.get(sid).app.graph, reg.get(sid).thread_id))
+                self.assertEqual(self.log_lines(reg, sid), [])
+
+    def test_L03_approval_still_works_while_blocked(self):
+        """L-03 승인 버튼은 LLM을 쓰지 않으므로 막힌 동안에도 쓸 수 있고, 저장은 한 번만 된다"""
+        reg = self.registry(a_results=A_TO_B, b_results=[help_result()])
+        sid, before = self.help_flow(reg)
+        self.guard("not_loaded")
+        blocked = reg.send(sid, before["token"], "다른 질문")
+        done = reg.press(sid, blocked["token"], blocked["card"]["action_id"], "approve")
+        again = reg.press(sid, blocked["token"], blocked["card"]["action_id"], "approve")
+        self.assertEqual((done["card"], again["card"], len(self.log_lines(reg, sid))), (None, None, 1))
+        self.assertEqual(self.probed, 1)
+
+    def test_L04_answer_is_kept_and_next_question_is_blocked(self):
+        """L-04 답변을 처리한 뒤 GPU에 없으면 답변은 보여 주고 알린다. 다음 질문부터 막고 다시 보내지 않는다"""
+        self.guard(FULL, "gpu_memory_partial")
+        reg = self.registry(a_results=[tg.a_result(1)])
+        vm = reg.open_session()
+        with mock.patch.object(us.sg, "send_message", wraps=sg.send_message) as send:
+            first = reg.send(vm["session_id"], vm["token"], "오늘 날씨")
+            second = reg.send(vm["session_id"], first["token"], "내일 날씨")
+        self.assertEqual((send.call_count, first["notice"], first["input_text"]), (1, us.TEXT["gpu_after"], ""))
+        self.assertEqual(first["messages"][-1]["kind"], "answer")
+        self.assertEqual((second["notice"], second["messages"]), (us.TEXT["gpu_blocked"], first["messages"]))
+        self.assertEqual((self.locked, self.probed), (["gpu_memory_partial"], 2))
+
+    def test_L05_error_answer_also_checks_gpu(self):
+        """L-05 처리 중 예외가 나도 GPU를 확인해 다음 질문을 막고, 오류 답변과 입력을 남긴다"""
+        self.guard(FULL, "server_unreachable")
+        reg = self.registry(a_results=[tg.a_result(1)])
+        vm = reg.open_session()
+        with mock.patch.object(us.sg, "send_message", side_effect=RuntimeError("x")):
+            out = reg.send(vm["session_id"], vm["token"], "오늘 날씨")
+        self.assertEqual((out["notice"], out["messages"][-1]["kind"], out["input_text"], out["busy"]),
+                         (us.TEXT["gpu_after"], "error", "오늘 날씨", False))
+        self.assertEqual(self.locked, ["server_unreachable"])
+
+    def test_L06_unlock_needs_model_on_gpu_and_never_resends(self):
+        """L-06 풀기 직전에도 GPU에 있어야 한다. 풀린 뒤 사용자가 다시 보내야 처리하며, 같은 토큰을 쓸 수 있다"""
+        guard = self.guard("not_loaded", "no_gpu_memory", FULL)
+        reg = self.registry(a_results=[tg.a_result(1)])
+        vm = reg.open_session()
+        sid = vm["session_id"]
+        with mock.patch.object(us.sg, "send_message", wraps=sg.send_message) as send:
+            blocked = reg.send(sid, vm["token"], "오늘 날씨")
+            self.assertEqual(guard.unlock(), {"unlocked": False, "state": "no_gpu_memory"})
+            self.assertEqual(reg.send(sid, vm["token"], "오늘 날씨")["notice"], us.TEXT["gpu_blocked"])
+            self.assertEqual(guard.unlock(), {"unlocked": True, "state": FULL})
+            self.assertEqual(send.call_count, 0)                 # 풀기만 했을 때는 다시 보내지 않는다
+            done = reg.send(sid, blocked["token"], blocked["input_text"])
+        self.assertEqual((send.call_count, done["notice"], done["messages"][-1]["kind"]), (1, None, "answer"))
+
+    def test_L07_input_rules_come_first(self):
+        """L-07 빈 입력·긴 입력·이전 토큰은 기존 안내를 먼저 보여 주고 GPU를 확인하지 않는다"""
+        self.guard("not_loaded")
+        reg = self.registry(a_results=[tg.a_result(1)])
+        vm = reg.open_session()
+        sid = vm["session_id"]
+        notices = [reg.send(sid, vm["token"], text)["notice"] for text in ("", "  ", "가" * 601)]
+        notices.append(reg.send(sid, us.new_token(), "오늘 날씨")["notice"])
+        self.assertNotIn(us.TEXT["gpu_blocked"], notices)
+        self.assertEqual((self.probed, self.locked), (0, []))
+
+    def test_L08_state_probe_failure_is_not_gpu(self):
+        """L-08 적재 상태를 확인하다 오류가 나면 GPU에 있다고 보지 않는다. 확인할 때 추론 요청을 보내지 않는다"""
+        with mock.patch.object(us.du, "_get_json", side_effect=RuntimeError("x")):
+            self.assertEqual(us.model_state(), "check_failed")
+        entry = {"name": "qwen2.5:3b", "size": 10, "size_vram": 10}
+        with mock.patch.dict(os.environ, {"OLLAMA_MODEL": "qwen2.5:3b"}), \
+                mock.patch.object(us.du, "_get_json", return_value=(200, {"models": [entry]}, None)) as get:
+            self.assertEqual(us.model_state(), FULL)
+        self.assertEqual([call.args[1] for call in get.call_args_list], ["/api/ps"])
+
+    def test_L09_targets_show_real_a_and_b_settings(self):
+        """L-09 A와 B가 실제로 쓸 주소·모델·문맥 길이를 읽는다. B만 다른 모델이거나 설정이 잘못된 것도 드러난다"""
+        env = {"OLLAMA_BASE_URL": "http://127.0.0.1:5001/", "OLLAMA_MODEL": "qwen2.5:3b", "OLLAMA_NUM_CTX": "8192"}
+        same = {"url": "http://127.0.0.1:5001", "model": "qwen2.5:3b", "num_ctx": 8192}
+        clean = {key: value for key, value in os.environ.items() if "OLLAMA" not in key.upper()}
+        with mock.patch.dict(os.environ, {**clean, **env}, clear=True):
+            self.assertEqual(us.ollama_targets(), {"a": same, "b": same})
+            os.environ["B_OLLAMA_MODEL"] = "other:1b"
+            self.assertEqual(us.ollama_targets(), {"a": same, "b": {**same, "model": "other:1b"}})
+            del os.environ["B_OLLAMA_MODEL"]
+            os.environ["OLLAMA_NUM_CTX"] = "1"
+            self.assertEqual(us.ollama_targets(), {"a": None, "b": None})
+
+    def test_L10_facts_are_only_selected_values(self):
+        """L-10 실행기에 보내는 값은 임베딩 장치와 A·B 설정뿐이며 JSON으로 바꿀 수 있다"""
+        details = {"weights": "xpu:0", "token_input": "xpu:0", "token_output": "xpu:0", "embedding": "xpu:0", "dimensions": 384,
+                   "path": "C:\\비공개"}
+        runtime = us.UiRuntime(device="xpu", report={"a": {"selection": {"requested": "xpu", "selected": "xpu", "details": details}}})
+        facts = runtime.facts()
+        self.assertEqual((facts["embedding"]["selected"], facts["embedding"]["details"]["dimensions"]), ("xpu", 384))
+        self.assertNotIn("비공개", json.dumps(facts, ensure_ascii=False))
+        self.assertIsNone(us.UiRuntime(error="x").facts()["embedding"]["selected"])
+
+
+class L_GuardProtocol(unittest.TestCase):
+    def backend(self, guard):
+        self.sent = []
+        writer = mock.Mock()
+        writer.send.side_effect = self.sent.append
+        registry = FakeRegistry()
+        registry.runtime.gpu_guard = guard
+        backend = ui_backend.Backend(registry, writer)
+        self.addCleanup(backend.stop)
+        return backend
+
+    def ask(self, backend, rid, op):
+        backend.accept_line(json.dumps({"id": rid, "op": op, "args": {}}).encode())
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not any(m.get("id") == rid for m in self.sent):
+            time.sleep(0.02)
+        return next(m for m in self.sent if m.get("id") == rid)
+
+    def test_L11_unlock_exists_only_with_guard(self):
+        """L-11 차단 해제는 GPU 확인을 켠 백엔드만 받고, 변경 줄에서 처리한다. 막힌 사실은 번호 없는 알림으로 보낸다"""
+        off = self.ask(self.backend(None), 1, "gpu_unlock")
+        self.assertEqual((off["code"], off["executed"]), ("unknown_op", False))
+        threads = []
+        states = ["not_loaded", FULL]
+
+        def probe():
+            threads.append(threading.current_thread().name)
+            return states.pop(0)
+        guard = us.GpuGuard(probe)
+        backend = self.backend(guard)
+        self.assertFalse(guard.check())
+        self.assertIn({"type": "gpu_guard", "state": "not_loaded"}, self.sent)
+        self.assertEqual(self.ask(backend, 2, "gpu_unlock")["result"], {"unlocked": True, "state": FULL})
+        self.assertEqual(threads[-1], "change")
+
+    def test_L12_gpu_option_needs_explicit_gpu(self):
+        """L-12 --require-gpu는 cuda·xpu를 직접 지정했을 때만 쓸 수 있다(auto는 CPU로 바뀔 수 있으므로 거부)"""
+        for device in ("auto", "cpu"):
+            with self.subTest(device=device), mock.patch.object(ui_backend, "claim_stdout") as claim, \
+                    mock.patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit) as caught:
+                ui_backend.main(["--device", device, "--require-gpu"])
+            self.assertEqual((caught.exception.code, claim.call_count), (2, 0))
 
 
 # %% E층: 실제 통신 왕복 (화면 쪽 ui_client ↔ 실제 ui_backend.main ↔ 세션·그래프·저장소, 가짜 LLM·임시 폴더)

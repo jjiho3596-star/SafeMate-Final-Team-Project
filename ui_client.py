@@ -8,6 +8,7 @@
 - Windows에서는 자식을 새 프로세스 그룹으로 시작해 터미널 Ctrl+C가 자식에게 바로 전달되지 않게 하고, 부모가 순서대로 끝낸다.
 - 시간 초과·연결 끊김이어도 요청을 다시 보내지 않는다. 결과를 받지 못한 요청은 '결과 미확인'으로 돌려주고,
   실제 상태를 확인할 때까지 그 세션의 새 변경 요청을 막는다. 보내지 않은 것이 확실한 요청(NotSent)과는 구분한다.
+- (8단계) 실행기는 백엔드에만 줄 환경변수·추가 인자·로그 파일을 정하고 콘솔 창을 숨길 수 있다. 정하지 않으면 기존과 같다.
 """
 
 # %% 공통 라이브러리와 설정값
@@ -20,7 +21,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parent
 BACKEND_SCRIPT = ROOT / "ui_backend.py"
@@ -53,9 +54,18 @@ class _Pending:
 
 # %% 1. 백엔드 프로세스와 통신
 class BackendClient:
-    def __init__(self, backend_python: str | Path, device: str = "auto") -> None:
+    def __init__(self, backend_python: str | Path, device: str = "auto", *, extra_args: Sequence[str] = (),
+                 env: Mapping[str, str] | None = None, log_path: str | Path | None = None,
+                 hide_window: bool = False) -> None:
         self.backend_python = str(backend_python)
         self.device = device
+        # (8단계) 실행기용 선택 옵션: 정하지 않으면 추가 인자 없음 · 현재 환경 · 터미널 출력 · 창 설정 그대로
+        self.extra_args = list(extra_args)
+        self.env = env
+        self.log_path = Path(log_path) if log_path else None
+        self.hide_window = hide_window
+        self.gpu_lock_state: str | None = None       # 백엔드가 새 질문을 막은 이유
+        self.gpu_locked = threading.Event()
         self.proc: subprocess.Popen | None = None
         self.write_lock = threading.Lock()
         self.next_id = 0
@@ -75,11 +85,22 @@ class BackendClient:
     def start(self, wait: float = 900.0) -> dict[str, Any]:
         if not Path(self.backend_python).exists():
             raise BackendGone(f"백엔드 python을 찾지 못했어요: {Path(self.backend_python).name} (--backend-python으로 지정)")
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")   # 자식에게만 적용
+        base_env = os.environ if self.env is None else self.env
+        env = dict(base_env, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")   # 자식에게만 적용
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-        self.proc = subprocess.Popen([self.backend_python, str(BACKEND_SCRIPT), "--device", self.device],
-                                     cwd=str(ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None,
-                                     env=env, creationflags=flags)
+        if self.hide_window and os.name == "nt":
+            flags |= subprocess.CREATE_NO_WINDOW
+        if self.log_path:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        # 로그 파일도 파이프가 아니므로 읽지 않은 버퍼가 차서 멈추지 않는다. 자식이 시작되면 부모 쪽 파일은 닫는다.
+        log_file = self.log_path.open("ab") if self.log_path else None
+        try:
+            self.proc = subprocess.Popen([self.backend_python, str(BACKEND_SCRIPT), "--device", self.device, *self.extra_args],
+                                         cwd=str(ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log_file,
+                                         env=env, creationflags=flags)
+        finally:
+            if log_file:
+                log_file.close()
         self.reader = threading.Thread(target=self._read_loop, name="backend-reader", daemon=True)
         self.reader.start()
         if not self.ready.wait(wait):
@@ -125,6 +146,10 @@ class BackendClient:
                 self.last_alive = time.monotonic()
                 self.ready_info = message
                 self.ready.set()
+                continue
+            if kind == "gpu_guard":       # (8단계) 새 질문이 막힘: 실행기가 보고 GPU 추론을 다시 확인한다
+                self.gpu_lock_state = str(message.get("state"))
+                self.gpu_locked.set()
                 continue
             rid = message.get("id")
             if not isinstance(rid, int):
@@ -216,6 +241,20 @@ class BackendClient:
         if slot.response is None:
             raise BackendGone(self.gone_reason or "AI 백엔드 응답을 받지 못했어요.")
         return slot.response
+
+    def unlock_gpu(self, timeout: float = READ_TIMEOUT) -> bool:
+        """(8단계) 실행기가 GPU 추론을 다시 확인한 뒤에만 부른다. 화면 컨트롤러에는 이 작업이 없어 브라우저에서 부를 수 없다."""
+        self.gpu_locked.clear()           # 먼저 지워야 푼 뒤에 새로 온 차단 알림을 잃지 않는다
+        try:
+            response = self.call("gpu_unlock", timeout=timeout)
+        except Exception:
+            self.gpu_locked.set()
+            raise
+        result = response.get("result")
+        if response.get("ok") and isinstance(result, dict) and result.get("unlocked") is True:
+            return True
+        self.gpu_locked.set()
+        return False
 
     # %% 1-4. 끝내기: shutdown → 처리 중 작업 대기 → 그래도 남으면 강제 종료
     def close(self) -> None:

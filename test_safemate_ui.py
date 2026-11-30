@@ -5,6 +5,7 @@
 - W층: Gradio 구성 (이벤트 비공개, 변경 작업 줄 하나·한 번만 실행, 분석 끔, 미리보기 날짜별 일정)
 - P층(화면 쪽): BackendClient가 가짜 백엔드 자식 프로세스와 통신 — 요청 번호 짝, 늦은 응답 무시, 백엔드 종료·무응답 감지,
   화면 대기 한도에서 재전송하지 않음. --with-backend를 붙이면 실제 ui_backend(.venv-xpu)와 한 번 왕복한다.
+- L층: (8단계) 실행기용 선택 옵션 — 쓰지 않으면 기존과 같음, 백엔드에만 적용, GPU 막힘 알림과 해제
 실행: .venv-ui\\Scripts\\python.exe test_safemate_ui.py -v [--with-backend]
 """
 
@@ -22,6 +23,7 @@ import unittest
 import uuid
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")   # 이 테스트 프로세스에서만 (전역 설정 변경 아님)
 
@@ -226,6 +228,96 @@ class P_Client(unittest.TestCase):
         client = self.client("silent")
         client.last_alive -= ui_client.ALIVE_GAP + 1
         self.assertFalse(client.alive)
+
+
+# %% L층: (8단계) 실행기용 선택 옵션
+# 핵심 요약: 옵션을 쓰지 않으면 백엔드 실행 방법이 기존과 같다. 막힘 알림과 해제는 실행기만 쓴다.
+GUARD_BACKEND = textwrap.dedent("""
+    import json, os, sys
+    def send(obj):
+        sys.stdout.buffer.write((json.dumps(obj) + "\\n").encode()); sys.stdout.buffer.flush()
+    print("stderr test", file=sys.stderr, flush=True)
+    send({"type": "hello", "protocol": 1})
+    send({"type": "ready", "status": {"level": "ok", "text": ""}, "run_id": "t", "facts": {"args": sys.argv[1:],
+          "mark": os.environ.get("SM_TEST_MARK"), "path": "PATH" in os.environ}})
+    answers = [{"unlocked": False, "state": "not_loaded"}, {"unlocked": True, "state": "gpu_memory_full"}]
+    for line in sys.stdin.buffer:
+        req = json.loads(line)
+        if req["op"] == "shutdown":
+            send({"id": req["id"], "ok": True, "result": {}}); break
+        if req["op"] == "lock":
+            send({"type": "gpu_guard", "state": "not_loaded"})
+            send({"id": req["id"], "ok": True, "result": {}})
+        elif req["op"] == "gpu_unlock" and answers:
+            send({"id": req["id"], "ok": True, "result": answers.pop(0)})
+        else:
+            send({"id": req["id"], "ok": False, "code": "unknown_op", "executed": False, "message": "x"})
+""")
+
+
+class L_LauncherOptions(unittest.TestCase):
+    def popen(self, **options) -> tuple[tuple, dict]:
+        """실제로 실행하지 않고 Popen에 넘긴 값만 확인한다."""
+        client = ui_client.BackendClient(sys.executable, "xpu", **options)
+        with mock.patch.object(ui_client.subprocess, "Popen", side_effect=OSError("실행하지 않음")) as popen, \
+                self.assertRaises(OSError):
+            client.start()
+        return popen.call_args.args, popen.call_args.kwargs
+
+    def test_L01_defaults_are_unchanged(self):
+        """L-01 옵션이 없으면 인자·환경·stderr·창 설정이 기존과 같다"""
+        args, options = self.popen()
+        self.assertEqual(args[0], [sys.executable, str(ui_client.BACKEND_SCRIPT), "--device", "xpu"])
+        self.assertIsNone(options["stderr"])
+        self.assertEqual(options["env"], dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1"))
+        self.assertEqual(options["creationflags"], ui_client.subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+
+    def test_L02_options_reach_only_the_backend(self):
+        """L-02 추가 인자·환경변수·로그·창 숨김은 백엔드에만 적용하고, 현재 환경과 넘긴 값은 바꾸지 않는다"""
+        given, before = {"ONLY": "1"}, dict(os.environ)
+        with tempfile.TemporaryDirectory(prefix="SafeMate 시험 ") as name:
+            log = Path(name) / "로그 폴더" / "backend.log"
+            args, options = self.popen(extra_args=["--require-gpu"], env=given, log_path=log, hide_window=True)
+            self.assertTrue(options["stderr"].closed)            # 실행하지 못해도 로그 파일을 닫는다
+        self.assertEqual(args[0][-3:], ["--device", "xpu", "--require-gpu"])
+        self.assertEqual(options["env"], {"ONLY": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+        if os.name == "nt":
+            self.assertTrue(options["creationflags"] & ui_client.subprocess.CREATE_NO_WINDOW)
+        self.assertEqual((given, dict(os.environ)), ({"ONLY": "1"}, before))
+
+    def test_L03_log_lock_notice_and_unlock(self):
+        """L-03 실제 자식 프로세스: 한글·공백 경로에 로그를 남기고, 막힘 알림을 받고, 풀렸다는 답이 와야만 해제로 본다"""
+        with tempfile.TemporaryDirectory(prefix="SafeMate 시험 ", ignore_cleanup_errors=True) as name:
+            script, log = Path(name) / "가짜 백엔드.py", Path(name) / "로그 폴더" / "backend.log"
+            script.write_text(GUARD_BACKEND, encoding="utf-8")
+            client = ui_client.BackendClient(sys.executable, "xpu", extra_args=["--require-gpu"], log_path=log,
+                                             env=dict(os.environ, SM_TEST_MARK="확인"), hide_window=True)
+            with mock.patch.object(ui_client, "BACKEND_SCRIPT", script):
+                info = client.start(wait=30)
+            try:
+                self.assertEqual(info["facts"], {"args": ["--device", "xpu", "--require-gpu"], "mark": "확인", "path": True})
+                self.assertFalse(client.gpu_locked.is_set())
+                client.call("lock")
+                self.assertEqual((client.gpu_locked.wait(5), client.gpu_lock_state), (True, "not_loaded"))
+                self.assertFalse(client.unlock_gpu())            # 아직 GPU에 없다는 답: 막힌 상태 유지
+                self.assertTrue(client.gpu_locked.is_set())
+                self.assertTrue(client.unlock_gpu())
+                self.assertFalse(client.gpu_locked.is_set())
+                client.call("lock")
+                self.assertFalse(client.unlock_gpu())            # 거절 응답도 해제가 아니다
+                self.assertTrue(client.gpu_locked.is_set())
+            finally:
+                client.close()
+            self.assertIn("stderr test", log.read_text(encoding="utf-8"))
+        self.assertNotIn("SM_TEST_MARK", os.environ)
+        with self.assertRaises(ui_client.BackendGone):           # 백엔드가 끝났으면 막힌 상태를 유지한다
+            client.unlock_gpu()
+        self.assertTrue(client.gpu_locked.is_set())
+
+    def test_L04_browser_cannot_unlock(self):
+        """L-04 화면 컨트롤러와 화면 코드에는 차단 해제 작업이 없다"""
+        self.assertFalse([name for name in dir(ui_client.BackendController) if "gpu" in name or "unlock" in name])
+        self.assertNotIn("unlock", Path(ui.__file__).read_text(encoding="utf-8"))
 
 
 # %% O층: 변경 작업의 결과 구분 (성공 · 실행 전 거절 · 보내지 않음 · 결과 미확인)
