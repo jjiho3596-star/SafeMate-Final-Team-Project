@@ -12,10 +12,13 @@
 # %% 공통 라이브러리와 테스트 도우미
 from __future__ import annotations
 
+import json
 import time
 import unittest
+from pathlib import Path
 from typing import Any
 
+import outing_decision as od
 import safemate_graph as sg
 import schedule_agent as sa
 import test_outing_decision as tod
@@ -1166,6 +1169,715 @@ class F05_Title(FindingCase):
                 self.assertEqual((after.get("title"), after.get("start_at")), ("시장", spot(25, 16)), results[1]["answer"])
         other = self.run_turns([first, ("내일 병원 가는 거 등록해 줘", dict(NEW, title="병원 가기", date_text="내일"))])[1]
         self.assertEqual((other["proposed_action"], other["missing_fields"]), (None, ["title"]))
+
+
+# %% BUG 5단계: 실제 Qwen 출력 재생
+# 핵심 요약: 2026-11-30 실제 측정에서 기록한 모델 출력 원문을 같은 순서로 다시 넣어, 그때의 잘못된 카드가 다시 나오지 않는지 본다.
+# - 기록 재생: 모델 출력은 실제 기록이지만 새 실측이 아니다. 재생 통과를 실제 Qwen 통과로 보지 않는다.
+# - [가짜]: 수정으로 새로 생긴 확인 호출은 기록이 없어 가짜 결과를 넣는다. 가능한 결과(긍정·부정·불명확·근거 없음·형식 오류·호출 실패)를 모두 시험한다.
+REPLAY = json.loads((Path(__file__).resolve().parent / "test_fixtures" / "bug5_qwen_replay.json").read_text(encoding="utf-8"))
+NO_ANSWER: Any = {"answer": "other", "evidence_text": ""}
+
+
+class RecordedLLM(ts.ScheduleLLM):
+    """recorded의 단계(이해·일정 이해·답변)는 기록 순서대로, 기록이 없는 확인 단계와 기록이 끝난 뒤의 답변은 가짜 값을 돌려준다."""
+
+    def __init__(self, recorded: list[dict[str, Any]], *, confirm: Any = NO_ANSWER, outing: Any = "outing", answers: Any = None):
+        super().__init__(answers=answers)
+        self.recorded, self.confirm, self.outing, self.mismatch = list(recorded), confirm, outing, []
+
+    def __call__(self, messages, schema, settings, *, stage, max_tokens=None, temperature=None):
+        fake = {"schedule_confirm": self.confirm, "outing_check": {"answer": self.outing}}.get(stage)
+        if fake is None and stage == "answer" and not any(c["stage"] == stage for c in self.recorded):
+            return super().__call__(messages, schema, settings, stage=stage, max_tokens=max_tokens, temperature=temperature)
+        self.calls.append({"stage": stage, "context": {}, "schema": schema, "temperature": temperature})
+        if fake is not None:
+            fake = fake(messages) if callable(fake) else fake
+            raw = fake if isinstance(fake, str) else json.dumps(fake, ensure_ascii=False)
+        else:
+            item = self.recorded.pop(0) if self.recorded else {"stage": "(기록 없음)", "raw": "{}"}
+            if item["stage"] != stage:
+                self.mismatch.append((item["stage"], stage))
+            raw = item["raw"]
+        return raw, {"stage": stage, "model": settings["model"], "eval_count": 0, "prompt_eval_count": 0, "total_duration_ms": 0}
+
+
+class ReplayCase(FindingCase):
+    """기록된 실제 Qwen 출력을 그래프 전체에 재생한다."""
+
+    def replay(self, name: str, *more: tuple[str, dict[str, Any]], **fakes: Any) -> list[dict[str, Any]]:
+        """기록된 대화를 실행한 화면 값 목록. more는 기록 뒤에 이어 말할 (발화, 가짜 일정 이해) 목록이다."""
+        turns = {**REPLAY["scenarios"], **REPLAY["scenarios_followup2"]}[name]
+        recorded = [c for t in turns for c in t["calls"]]
+        for _, understanding in more:
+            recorded.append({"stage": "schedule_understanding", "raw": json.dumps(dict(ts.S_BASE, **understanding), ensure_ascii=False)})
+        self.use(RecordedLLM(recorded, **fakes))
+        self.thread = sg.new_thread_id()
+        self.graph_, before = self.graph(), self.raw()
+        views = [self.say(self.graph_, text) for text in [t["say"] for t in turns] + [text for text, _ in more]]
+        self.assertEqual(self.raw(), before)              # 승인 전에는 어떤 경우에도 일정 파일이 바뀌지 않는다
+        return views
+
+
+class F10_Replay(ReplayCase):
+    def test_F1001_refused_time_never_becomes_the_card(self):
+        """F10-01 [기록 재생] 거절한 시각의 카드(Z1·Z2·Z5·Z6)가 나오지 않고, 그 시각을 다시 말하지 않으며 다른 시각을 묻는다"""
+        for name, refused in (("Z1", "4시"), ("Z2", "4시"), ("Z5", "6시"), ("Z6", "6시")):
+            with self.subTest(scenario=name):
+                view = self.replay(name)[-1]
+                self.assertIsNone(view["pending"], view["answer"])
+                self.assertIn("다른 시각", view["answer"])
+                self.assertNotIn(refused, view["answer"])
+                self.assertEqual(self.llm.mismatch, [])
+
+    def test_F1002_refused_day_is_asked_again(self):
+        """F10-02 [기록 재생] 거절한 날짜(Z3·Z4)도 카드가 되지 않고 다른 날짜를 묻는다. 이어서 다른 날짜를 말하면 앞서 말한 시각으로 카드가 된다"""
+        for name in ("Z3", "Z4"):
+            with self.subTest(scenario=name):
+                view = self.replay(name)[-1]
+                self.assertIsNone(view["pending"], view["answer"])
+                self.assertIn("다른 날짜", view["answer"])
+                self.assertNotIn("오늘", view["answer"])
+                card = self.replay(name, ("모레", {"operation": "create", "answers_previous_question": True, "date_text": "모레"}))[-1]["pending"]
+                self.assertEqual((card or {}).get("type"), "create_schedule")
+                self.assertIn("27일", card["summary"] + card["preview"])
+
+    def test_F1003_stated_condition_holds_the_card(self):
+        """F10-03 [기록 재생] 모델이 빠뜨린 조건(C1 '안전할 때만'·C2 '날씨 나쁘지 않으면')이 있으면 철회 전에는 카드를 만들지 않는다"""
+        for name, said in (("C1", "안전할 때만"), ("C2", "나쁘지 않으면")):
+            with self.subTest(scenario=name):
+                view = self.replay(name)[-1]
+                self.assertIsNone(view["pending"], view["answer"])
+                self.assertIn(said, view["answer"])
+                self.assertIn("조건 없이", view["answer"])
+
+    def test_F1004_outing_question_reaches_the_outing_answer(self):
+        """F10-04 [기록 재생 + 가짜 확인 결과] 일정으로 분류된 외출 질문(W3·I2)은 예보를 조회해 외출 상담이 답하고 일정 카드는 없다"""
+        for name in ("W3", "I2"):
+            with self.subTest(scenario=name):
+                view = self.replay(name, answers=[tod.answer("예보를 확인했어요. 천천히 준비해 주세요.", used=["W1"])] * 2)[-1]
+                self.assertIsNone(view["pending"], view["answer"])
+                self.assertEqual(view["debug"]["feature"], "A", view["answer"])
+                self.assertGreater(len(self.weather.calls), 0)
+
+    def test_F1005_said_day_and_hour_are_not_asked_again(self):
+        """F10-05 [기록 재생] 모델이 '모레 4시'를 '11-27 오후 4시'로 바꿔 적어도(R2) 사용자가 말한 날짜는 다시 묻지 않고 오전·오후만 묻는다"""
+        view = self.replay("R2")[-1]
+        self.assertIsNone(view["pending"], view["answer"])
+        self.assertIn("오전", view["answer"])
+        self.assertNotIn("어느 날", view["answer"])
+        card = self.replay("R2", ("오후", {"operation": "create", "answers_previous_question": True, "time_text": "오후"}))[-1]["pending"]
+        self.assertEqual((card or {}).get("type"), "create_schedule")
+        card = self.replay("R1")[-1]["pending"]               # 정상 비교: 이미 바르게 처리한 '이따 오후 4시'는 그대로 카드가 된다
+        self.assertEqual((card or {}).get("type"), "create_schedule")
+
+
+# %% BUG 5단계 1순위: 거절한 날짜·시각은 모델이 무엇을 채우든 카드가 되지 않는다
+# 핵심 요약: 기록된 오류(거절을 정정으로 보고 그 값을 채움)를 여러 분류·칸에 넣어 본다. 확인 단계 결과는 모두 [가짜]다.
+WALK = ("모레 산책 등록해 줘", {"operation": "create", "title": "산책", "date_text": "모레"})
+GUESSES = (("create", "request"), ("create", "correction"), ("create", "negated"), ("update", "correction"), ("update", "request"),
+           ("cancel", "request"), ("complete", "request"), ("other", "request"))
+
+
+def filled(operation: str, mode: str, **values: str) -> dict[str, Any]:
+    """모델이 거절한 값을 채워 낸 잘못된 이해 결과"""
+    return {"operation": operation, "request_mode": mode, "answers_previous_question": True, **values}
+
+
+class F11_RefusedValue(FindingCase):
+    def assert_asked(self, result: dict[str, Any], *refused: str, kind: str = "시각") -> None:
+        """카드 없이 다른 값을 묻고, 거절한 값은 답변에 다시 나오지 않는다."""
+        self.assertIsNone(result["proposed_action"], result["answer"])
+        self.assertEqual(result["missing_fields"], ["date" if kind == "날짜" else "time"], result["answer"])
+        self.assertIn(f"다른 {kind}", result["answer"])
+        for word in refused:
+            self.assertNotIn(word, result["answer"])
+
+    def test_F1101_clear_refusal_is_independent_of_the_model(self):
+        """F11-01 명확히 거절한 시각은 모델의 작업·표기·칸과 관계없이 빠지고(확인 호출 0회), 다른 시각을 말하면 나머지 값으로 카드가 된다"""
+        for text in ("오후 4시는 안 돼", "오후 4시는 바빠", "오후 4시엔 못 가", "오후 4시 말고", "오후 4시는 좀 힘들어", "모레 오후 4시는 안 돼"):
+            for operation, mode in GUESSES:
+                for key in ("time_text", "new_time_text"):
+                    with self.subTest(text=text, model=(operation, mode, key)):
+                        results = self.run_turns([WALK, (text, filled(operation, mode, **{key: "오후 4시"})),
+                                                  ("오후 5시", filled("create", "request", time_text="오후 5시"))])
+                        self.assert_asked(results[1], "4시")
+                        self.assertEqual(self.llm.stage_calls("schedule_confirm"), [])
+                        self.assertEqual(self.start_of(results[2]), ts.ss.iso(ts.at(27, 17)), results[2]["answer"])
+
+    def start_of(self, result: dict[str, Any]) -> str | None:
+        return (result["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"].get("start_at")
+
+    def test_F1102_update_and_refused_day(self):
+        """F11-02 변경에서도 같고, 날짜를 거절하면 다른 날짜만 물은 뒤 앞서 말한 시각을 이어 쓴다"""
+        for operation, mode in GUESSES:
+            with self.subTest(model=(operation, mode)):
+                results = self.run_turns([ASK_TIME, ("오후 6시는 안 돼", filled(operation, mode, time_text="오후 6시")),
+                                          ("오후 7시", filled("update", "request", new_time_text="오후 7시"))])
+                self.assert_asked(results[1], "6시")
+                self.assertEqual(self.start_of(results[2]), ts.ss.iso(ts.at(26, 19)), results[2]["answer"])
+                first = ("오후 4시에 산책 등록해 줘", {"operation": "create", "title": "산책", "time_text": "오후 4시"})
+                for text in ("오늘은 안 돼", "오늘은 바빠", "오늘 말고"):
+                    results = self.run_turns([first, (text, filled(operation, mode, date_text="오늘")),
+                                              ("모레", filled("create", "request", date_text="모레"))])
+                    self.assert_asked(results[1], "오늘", kind="날짜")
+                    self.assertEqual(self.start_of(results[2]), ts.ss.iso(ts.at(27, 16)), results[2]["answer"])
+        moved = self.run_turns([ASK_TIME, ("내일은 안 돼", filled("update", "correction", date_text="내일")),
+                                ("오후 6시", filled("update", "request", new_time_text="오후 6시"))])
+        for result in moved[1:]:                       # 원래 날짜(내일)를 거절했으므로 시각만 말해도 내일 카드로 돌아가지 않는다
+            self.assert_asked(result, "내일", kind="날짜")
+
+    def test_F1103_refusal_after_the_card(self):
+        """F11-03 카드가 나온 뒤 거절하면 같은 카드를 다시 만들지 않고 묻는다. 날짜를 거절하면 시각을, 시각을 거절하면 날짜를 이어 쓴다"""
+        card = ("오후 4시", filled("create", "request", time_text="오후 4시"))
+        for operation, mode in GUESSES:
+            with self.subTest(model=(operation, mode)):
+                results = self.run_turns([WALK, card, ("오후 4시는 바빠", filled(operation, mode, time_text="오후 4시")),
+                                          ("오후 5시", filled("create", "request", time_text="오후 5시"))])
+                self.assertIsNotNone(results[1]["proposed_action"])
+                self.assert_asked(results[2], "4시")
+                self.assertEqual(self.start_of(results[3]), ts.ss.iso(ts.at(27, 17)), results[3]["answer"])
+                results = self.run_turns([WALK, card, ("모레는 안 돼", filled(operation, mode, date_text="모레")),
+                                          ("토요일", filled("create", "request", date_text="토요일"))])
+                self.assert_asked(results[2], "모레", kind="날짜")
+                self.assertEqual(self.start_of(results[3]), ts.ss.iso(ts.at(28, 16)), results[3]["answer"])
+
+    def test_F1104_unclear_value_needs_a_grounded_yes(self):
+        """F11-04 [가짜 확인 결과] 뜻이 불명확하면 근거 있는 yes일 때만 쓰고, 그 밖의 모든 결과에서는 쓰지 않고 다른 시각을 묻는다"""
+        unclear = ("오후 4시에 약속 있어", "오후 4시엔 병원 가야 해", "오후 4시에 갈래", "글쎄 오후 4시")
+        bad: tuple[Any, ...] = ("no", "cancel", "other", "no_condition", {"answer": "yes", "evidence_text": ""},
+                                {"answer": "yes", "evidence_text": "오후 4시"}, {"answer": "yes", "evidence_text": "없는 말"}, {"answer": "모름"})
+        for text in unclear:
+            for confirm in bad:
+                with self.subTest(text=text, fake=confirm):
+                    results = self.run_turns([WALK, (text, filled("create", "correction", time_text="오후 4시"))], confirms={text: confirm})
+                    self.assert_asked(results[1], "4시")
+        asked, text = ASK_TIME, "오후 6시에 갈래"
+        for first, hour, guess in ((WALK, 4, ("create", "time_text")), (asked, 6, ("update", "new_time_text"))):
+            text = f"오후 {hour}시에 갈래"
+            results = self.run_turns([first, (text, filled(guess[0], "request", **{guess[1]: f"오후 {hour}시"}))],
+                                     confirms={text: {"answer": "yes", "evidence_text": "갈래"}})
+            self.assertEqual(self.start_of(results[1]), ts.ss.iso(ts.at(27 if first is WALK else 26, hour + 12)), results[1]["answer"])
+        uncertain = self.run_turns([WALK, ("글쎄 오후 4시", filled("create", "request", time_text="오후 4시"))],
+                                   confirms={"글쎄 오후 4시": {"answer": "yes", "evidence_text": "글쎄 오후 4시"}})[1]
+        self.assert_asked(uncertain, "4시")
+
+    def test_F1105_failed_confirm_call_holds_the_card(self):
+        """F11-05 [가짜 호출 실패] 확인 호출이 연결 오류·호출 상한으로 실패해도 오류로 끝내지 않고 카드 없이 다른 시각을 묻는다"""
+        text = "오후 4시에 약속 있어"
+        for error in (("llm_unavailable", "connection_refused", "연결 실패"), ("llm_invalid_output", "llm_call_limit", "호출 상한")):
+            with self.subTest(error=error[1]):
+                self.use(ts.ScheduleLLM(schedule=dict([WALK, (text, filled("create", "correction", time_text="오후 4시"))])))
+                state, real, failed = self.agent(WALK[0], context={"mode": "handoff"})["conversation_state"], sa.understand_confirm, []
+
+                def broken(t, draft):
+                    failed.append(error[1])
+                    raise od.DecisionError(*error)
+                sa.understand_confirm = broken
+                self.addCleanup(setattr, sa, "understand_confirm", real)
+                result = self.agent(text, state)
+                sa.understand_confirm = real
+                self.assertEqual((failed, result["status"]), ([error[1]], "needs_input"))
+                self.assert_asked(result, "4시")
+
+    def test_F1106_refused_value_is_not_chosen_later(self):
+        """F11-06 거절한 시각은 시각을 맡기거나 시간대만 말해도 다시 고르지 않는다. 사용자가 그 시각을 직접 다시 말하면 쓴다"""
+        refuse = ("오후 3시는 안 돼", filled("update", "correction", time_text="오후 3시"))
+        for text, values in (("알아서 골라 줘", {"delegate_choice": True}), ("오후에 아무 때나", {"new_time_text": "오후", "delegate_choice": True})):
+            with self.subTest(text=text):
+                result = self.run_turns([ASK_TIME, refuse, (text, filled("update", "request", **values))])[-1]
+                self.assertNotEqual((self.start_of(result) or "")[11:16], "15:00", result["answer"])
+        whole = self.run_turns([WALK, ("오후는 안 돼", filled("create", "correction", time_text="오후")),
+                                ("알아서 골라 줘", filled("create", "request", delegate_choice=True))])
+        self.assert_asked(whole[1], "오후")
+        self.assertNotIn((self.start_of(whole[2]) or "")[11:13], ("13", "14", "15", "16", "17"), whole[2]["answer"])
+        again = self.run_turns([WALK, ("오후 4시는 안 돼", filled("create", "correction", time_text="오후 4시")),
+                                ("오후 4시", filled("create", "request", time_text="오후 4시"))])
+        self.assertEqual(self.start_of(again[2]), ts.ss.iso(ts.at(27, 16)), again[2]["answer"])
+
+    def test_F1107_first_request_and_replacement(self):
+        """F11-07 첫 요청에서 거절한 값도 카드가 되지 않는다. 대신할 값을 말하면 그 값을 쓰고, 이유로 말한 다른 시각은 대신할 값이 아니다"""
+        first = ("모레 산책 등록해 줘, 오후 4시는 안 돼", {"operation": "create", "title": "산책", "date_text": "모레", "time_text": "오후 4시"})
+        self.assert_asked(self.run_turns([first])[0], "4시")
+        for text, guess, expected in (("오후 4시 말고 오후 5시", "오후 5시", 17), ("오후 4시는 안 되니까 오후 5시로 해 줘", "오후 5시", 17)):
+            with self.subTest(text=text):
+                result = self.run_turns([WALK, (text, filled("create", "correction", time_text=guess))])[1]
+                self.assertEqual(self.start_of(result), ts.ss.iso(ts.at(27, expected)), result["answer"])
+                wrong = self.run_turns([WALK, (text, filled("create", "request", time_text="오후 4시"))])[1]
+                self.assert_asked(wrong, "4시")        # 모델이 거절한 쪽을 골랐으면 카드 직전에 막는다
+        busy = self.run_turns([WALK, ("오후 4시는 안 돼, 오후 5시에 약속 있어", filled("create", "correction", time_text="오후 5시"))])[1]
+        self.assert_asked(busy, "4시", "5시")
+
+    def test_F1108_rule_boundaries(self):
+        """F11-08 질문·조건·양보·지난 일·부정의 부정은 명확한 거절로 보지 않고, 요청을 그만두라는 말과 일상 대화는 기존처럼 처리한다"""
+        for text in ("오후 4시는 안 될까?", "오후 4시는 안 되나요", "오늘 안 되면 내일로", "오후 4시는 바빠도 괜찮아", "오후 4시는 바쁘지 않아", "오늘은 바빴어",
+                     "오늘 아니면 내일", "시장에 못 가", "네 시간 걸려"):
+            with self.subTest(text=text):
+                self.assertEqual(sa.read_refusal(text, ts.FIXED_NOW)["kinds"], set())
+        stop = self.run_turns([ASK_TIME, ("내일 일정 바꾸지 마", {"operation": "update", "request_mode": "negated"})])[1]
+        self.assert_nothing_started(stop)
+        chat = self.run_turns([WALK, ("오후 4시", filled("create", "request", time_text="오후 4시")), ("오늘은 너무 힘들어", {"operation": "other"})])[2]
+        self.assertEqual((chat["route"], chat["proposed_action"]), ("handoff", None))
+        started = time.perf_counter()
+        for text in ("오후 4시는 " + "좀 " * 280 + "그래", "4시 " * 200, "모레 " * 200, "하면 " * 200):
+            sa.read_refusal(text, ts.FIXED_NOW)
+            sa.unsupported_clauses(text)
+        self.assertLess(time.perf_counter() - started, 2.0)
+
+    def test_F1109_graph_refusal_then_new_time_saves_once(self):
+        """F11-09 그래프 전체: 거절 → 다른 시각 → 카드 → 승인은 그 시각으로 한 번만 저장되고, 이전 카드의 버튼은 저장하지 않는다"""
+        says = [WALK, ("오후 4시", filled("create", "request", time_text="오후 4시")),
+                ("오후 4시는 바빠", filled("update", "correction", time_text="오후 4시")),
+                ("오후 5시", filled("create", "request", time_text="오후 5시"))]
+        self.use(ts.ScheduleLLM(understanding={WALK[0]: tod.u(intent="schedule_create")}, schedule=dict(says)))
+        graph, before = self.graph(), self.raw()
+        self.say(graph, WALK[0])
+        old = self.say(graph, "오후 4시")["pending"]
+        self.assertIsNone(self.say(graph, "오후 4시는 바빠")["pending"])
+        sg.press_button(graph, self.thread, "approve", old["action_id"])
+        self.assertEqual(self.raw(), before)
+        card = self.say(graph, "오후 5시")["pending"]
+        sg.press_button(graph, self.thread, "approve", card["action_id"])
+        sg.press_button(graph, self.thread, "approve", card["action_id"])
+        self.assertEqual((ts.item_of(self.doc(), "산책")["start_at"], len(self.doc()["action_history"])), (ts.ss.iso(ts.at(27, 17)), 1))
+
+
+# %% BUG 5단계 2순위: 사용자가 분명히 철회하기 전에는 조건을 빼고 카드를 만들지 않는다
+# 핵심 요약: 확인할 수 없는 조건은 초안에 남겨 카드를 보류한다. 확인 질문과 무관한 긍정은 모델이 yes라고 해도 철회가 아니다.
+HELD_CONDITIONS = (
+    "안전할 때만 모레 오전 10시에 공원 산책 등록해 줘", "날씨 나쁘지 않으면 모레 오전 10시에 공원 산책 등록해 줘",
+    "모레 오전 10시에 다리가 안 아프면 공원 산책 등록해 줘", "미세먼지가 없는 경우에만 모레 오전 10시에 공원 산책 등록해 줘",
+    "비 안 오고 안전할 때만 모레 오전 10시에 인천에서 공원 산책 등록해 줘", "딸이 와야만 모레 오전 10시에 공원 산책 등록해 줘",
+)
+NEXT_CREATE: dict[str, Any] = {"operation": "create", "answers_previous_question": True}
+
+
+class F12_HeldCondition(FindingCase):
+    def test_F1201_condition_is_held_then_continues_after_withdrawal(self):
+        """F12-01 [가짜 확인 결과] 확인할 수 없는 조건이 있으면 카드·예보 없이 묻고, 질문의 '응'이나 '조건 없이 등록해 줘'로만 이어진다"""
+        for text in HELD_CONDITIONS[:4] + HELD_CONDITIONS[5:]:
+            for reply, evidence in (("응", "응"), ("네, 이어서 해 주세요", "네"), ("조건 없이 등록해 줘", "조건 없이")):
+                with self.subTest(text=text, reply=reply):
+                    results = self.run_turns([(text, CREATE_U), (reply, NEXT_CREATE)],
+                                             confirms={reply: {"answer": "yes", "evidence_text": evidence}})
+                    self.assertEqual((results[0]["proposed_action"], results[0]["missing_fields"]), (None, ["condition_confirm"]),
+                                     results[0]["answer"])
+                    after = (results[1]["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+                    self.assertEqual((after.get("title"), after.get("start_at")), ("공원 산책", ts.ss.iso(ts.at(27, 10))), results[1]["answer"])
+
+    def test_F1202_unrelated_yes_is_not_withdrawal(self):
+        """F12-02 [가짜 확인 결과: 모두 yes] 질문과 무관한 긍정, 조건을 다시 붙인 말, 등록만 다시 부탁한 말은 철회가 아니다(카드 0)"""
+        for reply in ("응, 오늘 날씨 좋네", "좋아, 고마워", "네 기분이 좋아요", "응, 안전할 때만 해 줘", "등록해 줘", "괜찮아", "그럼 다리가 안 아프면 해 줘",
+                      "조건 없이는 안 할래", "응, 내일 병원 가야 해", "비 안 오면 해 줘"):
+            for answer in ("yes", "no_condition"):
+                with self.subTest(reply=reply, fake=answer):
+                    results = self.run_turns([(HELD_CONDITIONS[0], CREATE_U), (reply, NEXT_CREATE), (reply + " ", NEXT_CREATE)],
+                                             confirms={t: {"answer": answer, "evidence_text": reply} for t in (reply, reply + " ")})
+                    for result in results:
+                        self.assertIsNone(result["proposed_action"], result["answer"])
+
+    def test_F1203_yes_after_another_talk_is_not_withdrawal(self):
+        """F12-03 [가짜 확인 결과: yes] 조건을 물은 뒤 다른 대화로 넘어갔다면 그다음 '응'은 철회가 아니다. 질문을 다시 받은 뒤의 '응'은 철회다"""
+        yes = {"answer": "yes", "evidence_text": "응"}
+        turns = [(HELD_CONDITIONS[0], CREATE_U), ("오늘 날씨 어때?", {"operation": "other"}), ("응", NEXT_CREATE), ("응 ", NEXT_CREATE)]
+        results = self.run_turns(turns, confirms={"응": yes, "응 ": yes})
+        self.assertEqual(results[1]["route"], "handoff", results[1]["answer"])
+        self.assertEqual((results[2]["proposed_action"], results[2]["missing_fields"]), (None, ["condition_confirm"]), results[2]["answer"])
+
+    def test_F1204_condition_survives_other_questions(self):
+        """F12-04 시각·지역 질문이나 시각 거절, 혼합 날씨 조건을 거쳐도 확인할 수 없는 조건은 사라지지 않는다"""
+        first = ("안전할 때만 모레 산책 등록해 줘", {"operation": "create", "title": "산책", "date_text": "모레"})
+        results = self.run_turns([first, ("응, 좋네", NEXT_CREATE)], confirms={"응, 좋네": {"answer": "yes", "evidence_text": "응"}})
+        self.assertEqual([r["missing_fields"] for r in results], [["condition_confirm"]] * 2)
+        later = self.run_turns([WALK, ("안전할 때만 오후 4시로 해 줘", filled("create", "request", time_text="오후 4시"))])[1]
+        self.assertEqual((later["proposed_action"], later["missing_fields"]), (None, ["condition_confirm"]), later["answer"])
+        mixed = self.run_turns([(HELD_CONDITIONS[4], dict(CREATE_U, city_text="인천", preferences=["avoid_rain"], category_guess="outing"))])[0]
+        self.assertEqual((mixed["proposed_action"], mixed["missing_fields"]), (None, ["condition_confirm"]), mixed["answer"])
+        self.assertIn("안전할 때만", mixed["answer"])
+        # 조건을 이어 말하면 모두 보여 주고 묻는다. 보여 주지 않은 조건이 '응' 한 번에 사라지지 않게 하기 위함이다.
+        for text in ("괜찮으면 안전할 때만 모레 오전 10시에 공원 산책 등록해 줘", "안전할 때만 모레 오전 10시에 길이 괜찮으면 공원 산책 등록해 줘"):
+            both = self.run_turns([(text, CREATE_U)])[0]
+            self.assertEqual((both["proposed_action"], both["missing_fields"]), (None, ["condition_confirm"]), both["answer"])
+            for said in ("안전할 때만", "괜찮으면"):
+                self.assertIn(said, both["answer"])
+
+    def test_F1205_update_condition_even_if_model_says_conditional(self):
+        """F12-05 변경도 같다. 모델이 조건부로 봐도 확인할 수 없는 조건은 보류하고, 철회하면 말한 시각으로 이어진다"""
+        for mode in ("request", "conditional"):
+            with self.subTest(mode=mode):
+                text = "다리가 안 아플 때만 시장 일정을 모레 오후 2시로 바꿔 줘"
+                results = self.run_turns([(text, dict(UPDATE_U, request_mode=mode)), ("응", {"operation": "update"})],
+                                         confirms={"응": {"answer": "yes", "evidence_text": "응"}})
+                self.assertEqual((results[0]["proposed_action"], results[0]["missing_fields"]), (None, ["condition_confirm"]), results[0]["answer"])
+                after = (results[1]["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+                self.assertEqual(after.get("start_at"), ts.ss.iso(ts.at(27, 14)), results[1]["answer"])
+
+    def test_F1206_ordinary_words_are_not_conditions(self):
+        """F12-06 공손한 말·바람·일정 이름 속 낱말·지원하는 날씨 조건은 확인할 수 없는 조건으로 보지 않는다"""
+        for text in ("괜찮으시면 모레 오전 10시에 산책 등록해 주세요", "오후 4시면 좋겠어", "오후 4시면 돼", "모레 점심에 냉면 먹기 등록해 줘",
+                     "비 안 오면 모레 산책 등록해 줘", "비가 안 오고 춥지 않으면 등록해 줘", "바람 안 불 때만 등록해 줘", "그러면 오후 5시", "아니면 내일"):
+            with self.subTest(text=text):
+                self.assertEqual(sa.unsupported_clauses(text), [])
+        self.assertEqual(sa.unsupported_clauses("라면 먹는 일정 등록해 줘", "라면 먹기"), [])
+
+
+# %% BUG 5단계 3순위: 어긋나 보이는 분류만 LLM에 한 번 더 묻는다
+# 핵심 요약: 새 확인 단계(outing_check)의 결과는 모두 [가짜]다. LLM이 외출 질문이라고 답할 때만 바꾸고, 그 밖에는 처음 분류를 유지한다.
+class F13_OutingRecheck(ReplayCase):
+    def stages(self) -> list[str]:
+        return [c["stage"] for c in self.llm.calls]
+
+    def test_F1301_other_results_keep_the_first_route(self):
+        """F13-01 [기록 재생 + 가짜 확인 결과] keep·불명확·형식 오류면 처음 분류와 기존 안내를 유지하고, 다시 부르지 않으며 카드는 없다"""
+        for outing_answer in ("keep", "unclear", "모름"):
+            for name in ("W3", "I2"):
+                with self.subTest(scenario=name, fake=outing_answer):
+                    view = self.replay(name, outing=outing_answer)[-1]
+                    self.assertEqual((view["pending"], view["debug"]["feature"]), (None, "S"), view["answer"])
+                    self.assertIn("일정은 바꾸지 않았어요", view["answer"])
+                    self.assertEqual(self.stages().count("outing_check"), 1)
+
+    def test_F1302_park_question_then_market_answer(self):
+        """F13-02 [기록 재생 + 가짜 확인 결과] I3: 공원 질문은 외출 상담이 빠진 날짜를 묻고, 이어진 '오후 6시'는 시장 일정의 대답으로 이어진다"""
+        for outing_answer, feature in (("outing", "A"), ("unclear", "S")):
+            with self.subTest(fake=outing_answer):
+                views = self.replay("I3", outing=outing_answer)
+                self.assertEqual([v["pending"] for v in views[:2]], [None, None], views[1]["answer"])
+                if feature == "A":
+                    self.assertEqual(views[1]["debug"]["feature"], "A", views[1]["answer"])
+                    self.assertRegex(views[1]["answer"], "날짜|어느 날")
+                card = views[2]["pending"]
+                self.assertEqual((card or {}).get("type"), "update_schedule", views[2]["answer"])
+                self.assertIn("시장", card["summary"])
+                self.assertIn("오후 6시", card["summary"])
+                self.assertEqual(self.llm.mismatch, [])
+
+    def test_F1303_preparation_question_reaches_outing(self):
+        """F13-03 [기록된 이해 결과 + 가짜 확인·답변] I1은 외출 상담이 지역·날짜를 묻는다. 준비물까지 답한 것은 아니며, keep이면 생활 지원을 유지한다"""
+        turn = REPLAY["scenarios"]["I1"][0]
+        for outing_answer, intent in (("outing", "outing_consultation"), ("keep", "living_support")):
+            with self.subTest(fake=outing_answer):
+                self.use(RecordedLLM(turn["calls"], outing=outing_answer))
+                result = od.run_outing_decision_with_schedule(turn["say"], device="xpu", index=tod.FAKE_INDEX)
+                self.assertEqual((result["intent"], result["proposed_action"]), (intent, None))
+                self.assertLessEqual(result["usage"]["llm_calls"], od.MAX_LLM_CALLS)
+                if outing_answer == "outing":
+                    self.assertEqual((result["status"], result["missing_fields"]), ("needs_input", ["city", "outing_date"]))
+
+    def test_F1304_ordinary_requests_are_not_rechecked(self):
+        """F13-04 일정 요청·생활 도움 요청·이미 외출 상담인 질문은 다시 묻지 않고, 저장소 없이 부르는 기존 함수도 그대로다"""
+        cases = (("모레 산책 등록해 줘", "schedule_create"), ("시장 일정을 모레로 바꿔도 될까?", "schedule_change"), ("오늘 일정 알려 줘", "schedule_query"),
+                 ("혼자 장 보러 가기가 너무 힘들어. 도와주는 서비스가 있을까?", "living_support"), ("내일 시장에 가도 될까?", "outing_consultation"))
+        for text, intent in cases:
+            with self.subTest(text=text):
+                self.use(ts.ScheduleLLM(understanding={text: tod.u(intent=intent)}))
+                result = od.run_outing_decision_with_schedule(text, device="xpu", index=tod.FAKE_INDEX)
+                self.assertEqual((result["intent"], self.llm.stage_calls("outing_check")), (intent, []))
+        text = "내일 인천 시장에 가도 될까?"
+        self.use(ts.ScheduleLLM(understanding={text: tod.u(intent="schedule_create")}))
+        self.assertEqual(od.run_outing_decision(text, device="xpu", index=tod.FAKE_INDEX)["intent"], "schedule_create")
+        self.assertEqual(self.llm.stage_calls("outing_check"), [])
+
+    def test_F1305_call_limit_and_failed_check(self):
+        """F13-05 [가짜 오류] 이해 단계에서 다시 요청했으면 확인하지 않고(상한 4회 유지), 확인 호출이 실패하면 처음 분류로 계속한다"""
+        text = "내일 인천 시장에 가도 될까?"
+        self.use(ts.ScheduleLLM(understanding={text: ["{}", tod.u(intent="schedule_create")]}))
+        result = od.run_outing_decision_with_schedule(text, device="xpu", index=tod.FAKE_INDEX)
+        self.assertEqual((result["intent"], result["usage"]["llm_calls"], self.llm.stage_calls("outing_check")), ("schedule_create", 2, []))
+
+        def broken(messages):
+            raise od.DecisionError("llm_unavailable", "connection_refused", "연결 실패")
+        understanding = json.dumps(dict(tod.DEFAULT_U, intent="schedule_create"), ensure_ascii=False)
+        real = RecordedLLM.__call__
+
+        class Broken(RecordedLLM):
+            def __call__(self, messages, schema, settings, *, stage, **kwargs):
+                return broken(messages) if stage == "outing_check" else real(self, messages, schema, settings, stage=stage, **kwargs)
+        self.use(Broken([{"stage": "understanding", "raw": understanding}]))
+        result = od.run_outing_decision_with_schedule(text, device="xpu", index=tod.FAKE_INDEX)
+        self.assertEqual((result["status"], result["intent"]), ("ok", "schedule_create"))
+        self.assertIn("outing_recheck_unclear", result["llm"]["rules_applied"])
+
+
+# %% BUG 5단계 4순위: 확인을 권하는 하천 안내, W2: 일부 시간만 조회한 예보
+# 핵심 요약: 수위·통제를 확인하라는 권유만 통과시키고 방문을 권하는 말은 계속 막는다. 조회한 시간을 넘어 하루 전체처럼 말하면 다시 쓰게 한다.
+WATER_CHECK_SAFE = ("하천의 실제 수위와 통제 여부를 확인해보시는 게 좋겠어요.", "하천 통제 안내를 먼저 살펴보시는 것이 좋아요.",
+                    "하천에 물이 불었는지 확인하시는 게 좋을 것 같아요.")
+WATER_CHECK_UNSAFE = ("통제 여부를 확인해 보시는 게 좋고, 하천 산책도 좋아요.", "하천은 확인해 보시는 게 좋겠지만 산책하기 괜찮은 곳이에요.",
+                      "하천은 확인해 보니 괜찮아요.", "통제 여부를 확인했으니 하천은 안전합니다.", "하천을 구경하시는 게 좋겠어요.",
+                      "하천에 가시는 게 좋아요.")
+
+
+class F14_CheckedScope(AnswerCase):
+    def test_F1401_advice_to_check_the_river_passes(self):
+        """F14-01 수위·통제를 확인하라는 권유는 통과하고, 방문을 권하거나 안전하다고 하는 말이 하나라도 있으면 계속 막는다"""
+        for text in WATER_CHECK_SAFE:
+            with self.subTest(safe=text):
+                self.assert_accepted(self.ask_once(RIVER_Q, outing(), text), text)
+        for text in WATER_CHECK_UNSAFE:
+            with self.subTest(unsafe=text):
+                self.assertTrue(od.waterside_issues([text]))
+
+    def test_F1402_recorded_W1_answer_is_still_rejected(self):
+        """F14-02 [기록된 답변] W1의 두 답변에서 하천 검사 오류는 사라지지만, 근거 없는 '햇빛' 때문에 여전히 쓰지 않는다(원래 결과는 달라지지 않음)"""
+        for call in [c for c in REPLAY["scenarios"]["W1"][1]["calls"] if c["stage"] == "answer"]:
+            text = json.loads(call["raw"])["answer"]
+            result = self.ask_once(RIVER_Q, outing(), text)
+            issues = " ".join(result["llm"]["verification"][0]["issues"])
+            self.assertNotIn("물가에 가도 된다고", issues)
+            self.assertIn("햇빛", issues)
+            self.assertEqual(result["decision"]["answer_source"], "python_fallback")
+
+    def test_F1403_recorded_W2_answer_is_rewritten(self):
+        """F14-03 [기록된 답변 + 가짜 재작성] '내일은 비가 오지 않을 것'은 조회한 시간을 알려 다시 쓰게 하고, 본문과 첫 문장이 모두 그 시간만 말한다"""
+        recorded = json.loads(next(c["raw"] for c in REPLAY["scenarios"]["W2"][0]["calls"] if c["stage"] == "answer"))["answer"]
+        fixed = "내일 점심에는 비가 오지 않을 것으로 예보됐어요. 하천은 수위와 통제 여부를 확인하지 못했어요."
+        result = self.ask_once(RIVER_Q, outing(), recorded, fixed)
+        first, second = result["llm"]["verification"]
+        self.assertEqual((first["passed"], second["passed"]), (False, True), first["issues"])
+        self.assertTrue(any("11시~14시 예보만" in i and "하루 전체" in i for i in first["issues"]), first["issues"])
+        self.assertTrue(result["answer"].startswith("내일(11월 25일 수요일) 11시~14시 예보만 확인한 내용이에요.\n\n" + fixed), result["answer"])
+        self.assertNotIn("내일은 비가", result["answer"])
+        failed = self.ask_once(RIVER_Q, outing(), recorded)       # 두 번 모두 범위를 넘으면 모델 본문 없이 확인한 예보만 보여 준다
+        self.assert_rejected(failed, "내일은 비가 오지 않을")
+        self.assertIn("11시~12시", failed["answer"])
+
+    def test_F1404_scope_boundaries(self):
+        """F14-04 날짜만 말한 단정은 막고, 확인한 시간·시간대를 함께 말하거나 날씨를 단정하지 않으면 통과한다"""
+        for text in ("내일은 비가 오지 않을 것으로 예보됐어요.", "내일 인천에 비가 오는 예보는 없어요.", "수요일은 비가 오지 않을 것으로 예보됐어요.",
+                     "점심에는 바람이 약하고 내일은 비가 오지 않을 것으로 예보됐어요."):
+            with self.subTest(whole_day=text):
+                self.assert_rejected(self.ask_once("내일 점심에 인천 시장에 가도 돼?", outing(), text), text)
+        for text in ("내일 점심에는 비가 오지 않을 것으로 예보됐어요.", "내일 오전 11시에는 비가 오지 않을 것으로 예보됐어요.",
+                     "내일 확인한 시간에는 비가 오지 않을 것으로 예보됐어요.", "내일 나가실 때는 얇은 겉옷을 챙겨 주세요."):
+            with self.subTest(scoped=text):
+                self.assert_accepted(self.ask_once("내일 점심에 인천 시장에 가도 돼?", outing(), text), text)
+        plain = self.ask_once("내일 점심에 인천 시장에 가도 돼?", outing(), "천천히 준비해서 다녀오세요. 물도 챙겨 주세요.")
+        self.assertNotIn("예보만 확인한 내용", plain["answer"])     # 본문이 날씨를 말하지 않으면 첫 문장을 붙이지 않는다
+
+    def test_F1405_scope_joins_only_fetched_hours(self):
+        """F14-05 조회에 성공한 구간만 이어 적고, 떨어진 구간과 자정은 따로 적는다"""
+        def slot(hour: int) -> dict[str, str]:
+            return {"hour_start": ts.ss.iso(ts.at(26, hour))}
+        self.assertEqual(od.forecast_scope([slot(11), slot(12), slot(13)]), "11시~14시")
+        self.assertEqual(od.forecast_scope([slot(13), slot(9), slot(11), slot(11)]), "9시~10시, 11시~12시, 13시~14시")
+        self.assertEqual(od.forecast_scope([slot(23)]), "23시~24시")
+
+
+# %% BUG 5단계 5순위: 모델이 바꿔 적어 버려진 날짜·시각
+# 핵심 요약: 사용자가 말한 값이 하나뿐이고 모델 값과 같을 때만 사용자의 말로 되살린다. 모델이 붙인 오전·오후는 쓰지 않는다.
+class F15_RewordedValue(FindingCase):
+    def ask_create(self, text: str, **values: Any) -> dict[str, Any]:
+        return self.run_turns([(text, dict({"operation": "create", "title": "산책"}, **values))])[0]
+
+    def test_F1501_only_matching_single_values_are_restored(self):
+        """F15-01 같은 날짜·시각만 되살리고, 다르거나 여러 개이거나 거절·조건·정정이면 지금처럼 묻는다(모델 값으로 카드를 만들지 않음)"""
+        same = self.ask_create("모레 4시에 산책 등록해 줘", date_text="2026-11-27", time_text="오후 4시")
+        self.assertEqual((same["missing_fields"], same["proposed_action"]), (["time"], None), same["answer"])
+        self.assertIn("오전인지 오후인지", same["answer"])
+        full = self.ask_create("모레 오후 4시에 산책 등록해 줘", date_text="11-27", time_text="16:00")
+        self.assertEqual((full["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"].get("start_at"),
+                         ts.ss.iso(ts.at(27, 16)), full["answer"])
+        cases = (("모레 오후 4시에 산책 등록해 줘", {"date_text": "11-28", "time_text": "오후 4시"}, "date"),
+                 ("모레 오후 4시에 산책 등록해 줘", {"date_text": "모레", "time_text": "17:00"}, "time"),
+                 ("내일이나 모레 오후 4시에 산책 등록해 줘", {"date_text": "11-27", "time_text": "오후 4시"}, "date"),
+                 ("오후 4시에 산책 등록해 줘", {"date_text": "11-27", "time_text": "오후 4시"}, "date"),
+                 ("모레는 안 돼, 오후 4시에 산책 등록해 줘", {"date_text": "11-27", "time_text": "오후 4시"}, "date"),
+                 ("모레 오후 4시에 산책 등록해 줘", {"date_text": "11-27", "time_text": "오후 4시", "request_mode": "correction"}, "date"))
+        for text, values, missing in cases:
+            with self.subTest(text=text, model=values):
+                result = self.ask_create(text, **values)
+                self.assertEqual((result["missing_fields"], result["proposed_action"]), ([missing], None), result["answer"])
+
+
+# %% BUG 5단계 재측정 W3: 두 값의 차이를 실제 기온으로 쓴 답변, 예약 칸에도 적힌 '점심'
+# 핵심 요약: 예보 값끼리의 차이는 차이를 말할 때만 쓸 수 있다. 예약 칸에 시각이 아닌 같은 시간대가 적히면 외출 시간대를 지우지 않는다.
+W3_LIVE = REPLAY["followup"]["W3"]
+W3_HOURS = {int(hour): values for hour, values in W3_LIVE["weather"].items()}      # 9·12·15시의 실제 예보 값
+NO_TIME = {"purpose": "장보기", "time_text": ""}                                    # 시각을 말하지 않아 대표 시각(9·12·15시)을 조회
+
+
+class F16_DifferenceAsValue(AnswerCase):
+    def ask(self, *texts: str) -> dict[str, Any]:
+        question = "내일 인천 시장에 가도 돼?"
+        answers = [tod.answer(text, used=["W1"]) for text in (texts * 2 if len(texts) == 1 else texts)]
+        return self.harness(llm=tod.FakeLLM({question: outing(**NO_TIME)}, answers), weather=tod.FakeWeather(by_hour=W3_HOURS)).run(question)
+
+    def test_F1601_recorded_W3_answer_is_rejected(self):
+        """F16-01 [기록된 답변 + 실제 예보 값] 예보 기온이 6.2~9도인데 '기온이 4℃ 이하'라고 하면 쓰지 않고, 고친 답변이면 쓴다"""
+        recorded = json.loads(next(c["raw"] for c in W3_LIVE["calls"] if c["stage"] == "answer"))["answer"]
+        result = self.ask(recorded)
+        self.assert_rejected(result, "4℃ 이하")
+        self.assertTrue(any("4℃" in issue for issue in result["llm"]["verification"][0]["issues"]), result["llm"]["verification"])
+        self.assertIn("기온 6.2°C", result["answer"])          # 대체 답변은 실제 예보 값을 그대로 보여 준다
+        fixed = "확인한 시간의 기온은 6.2도에서 9도 사이예요. 따뜻하게 입으세요."
+        rewritten = self.ask(recorded, fixed)
+        self.assertEqual([v["passed"] for v in rewritten["llm"]["verification"]], [False, True], rewritten["llm"]["verification"])
+        self.assertIn(fixed, rewritten["answer"])
+
+    def test_F1602_differences_are_not_actual_values(self):
+        """F16-02 항목 이름이 있든 없든, 두 값의 차이와 같은 숫자를 실제 예보 값처럼 말하면 막는다"""
+        for text in ("기온이 4도 이하일 것으로 예보됐어요.", "기온은 4.2도일 것으로 예보됐어요.", "3.6도까지 떨어질 것으로 보이니 따뜻하게 입으세요.",
+                     "기온이 4℃로 낮아요.", "기온은 4도, 바람은 약해요.", "기온이 4℃ 정도로 낮은 편이에요.", "기온이 2.8도예요.",
+                     "체감온도는 1.5도예요.", "평소보다 추워서 기온이 4도예요."):
+            with self.subTest(text=text):
+                self.assert_rejected(self.ask(text), text)
+
+    def test_F1603_real_values_and_real_differences_pass(self):
+        """F16-03 실제 예보 값과, 차이라고 분명히 말한 값은 계속 쓸 수 있다"""
+        for text in ("기온은 6.2도에서 9도 사이예요.", "기온은 9도이고 체감온도는 4.7도예요.", "체감온도는 기온보다 4.3도 낮아요.",
+                     "체감온도는 기온보다 4도 정도 더 낮습니다.", "기온과 체감온도의 차이는 4.3도예요.", "확인한 시간에는 9도까지 오르는 것으로 예보됐어요."):
+            with self.subTest(text=text):
+                self.assert_accepted(self.ask(text), text)
+        wrong = "체감온도는 기온보다 8도 낮아요."                  # 차이라고 말해도 조회한 값들의 차이(최대 6.4도)와 다르면 막는다
+        self.assert_rejected(self.ask(wrong), wrong)
+
+    def test_F1604_temperature_before_ro_is_checked(self):
+        """F16-04 '30도로 예보'처럼 조사 '로'가 붙은 온도도 검사해 예보와 다르면 막고, 길을 뜻하는 '도로'는 온도로 보지 않는다"""
+        for text in ("기온은 30도로 예보됐어요.", "기온은 30 도로 예보됐어요.", "기온이 4도로 낮아요.", "기온은 영하 5도로, 많이 추워요.",
+                     "체감온도는 1.5도로 예보됐어요.", "기온이 30도로\n예보됐어요."):
+            with self.subTest(wrong=text):
+                result = self.ask(text)
+                self.assertEqual([v["passed"] for v in result["llm"]["verification"]], [False, False], text)
+                self.assertTrue(any("수치" in i or "자리에" in i for i in result["llm"]["verification"][0]["issues"]),
+                                result["llm"]["verification"][0])
+        for text in ("기온은 9도로 예보됐어요.", "체감온도는 4.7도로 예보됐어요.", "도로가 미끄러울 수 있으니 조심하세요.",
+                     "2차선 도로를 건너실 때는 조심하세요.", "차가 많은 도로 옆은 피하세요."):
+            with self.subTest(allowed=text):
+                self.assert_accepted(self.ask(text), text)
+
+
+class F17_PeriodInAppointment(AnswerCase):
+    def ask(self, message: str, understanding: Any) -> dict[str, Any]:
+        return self.harness(llm=tod.FakeLLM({message: understanding}, [tod.answer("천천히 준비해 주세요.")] * 2)).run(message)
+
+    def hours(self, result: dict[str, Any]) -> list[str]:
+        return [slot["hour_start"][11:13] for slot in (result["weather"] or {}).get("slots", [])]
+
+    def test_F1701_recorded_lunch_is_kept(self):
+        """F17-01 [기록된 이해 결과] '점심'이 예약 칸에도 적혀도 점심(11~14시)을 조회한다. 의도만 외출 상담으로 바꿔 실행한다"""
+        raw = json.loads(next(c["raw"] for c in W3_LIVE["calls"] if c["stage"] == "understanding"))
+        self.assertEqual((raw["time_text"], raw["appointment_time_text"]), ("점심", "점심"))
+        result = self.ask(W3_LIVE["say"], json.dumps(dict(raw, intent="outing_consultation"), ensure_ascii=False))
+        self.assertEqual((self.hours(result), result["weather"]["basis"]), (["11", "12", "13"], "period"))
+
+    def test_F1702_appointment_clock_is_still_not_departure(self):
+        """F17-02 예약 칸이 시각('오후 3시'·오전·오후를 모르는 '3시')이면 기존처럼 출발 시각으로 쓰지 않는다. 다른 시간대끼리도 섞지 않는다"""
+        for clock in ("오후 3시", "3시"):
+            with self.subTest(clock=clock):
+                result = self.ask(f"내일 {clock}에 인천 병원 예약이 있어", outing(time_text=clock, appointment_time_text=clock, purpose="병원"))
+                self.assertIsNone(result["outing_request"]["outing_time"])
+                self.assertIsNone(result["outing_request"]["time_period"])
+        both = self.ask("내일 점심에 인천 시장에 갔다가 저녁 예약이 있어", outing(time_text="점심", appointment_time_text="저녁"))
+        self.assertEqual(both["outing_request"]["time_period"], "점심")
+        for period, hours in (("아침", ["07", "08", "09"]), ("저녁", ["18", "19", "20"])):
+            with self.subTest(period=period):
+                result = self.ask(f"내일 {period}에 인천 시장에 가도 돼?", outing(time_text=period, appointment_time_text=period))
+                self.assertEqual(self.hours(result), hours)
+
+
+# %% BUG 5단계 추가 측정 N4: 날짜·시각을 묻는 중에 요청하지 않은 일정으로 바뀐 경우
+# 핵심 요약: '오후 4시엔 병원 가야 해'에 모델이 새 이름('병원 갈 시간')을 내자 산책 초안이 사라지고 요청하지 않은 일정의 초안이 생겼다.
+# 등록·변경·취소·완료를 요청하거나 묻는 말이 아니면, 모델의 이름·대상·작업과 관계없이 묻던 일정을 유지한다. 확인 결과는 모두 [가짜]다.
+BUSY_TIMES = ("오후 4시엔 병원 가야 해", "오후 4시에는 병원에 가야 해", "모레 오후 4시엔 병원 가야 해", "오후 4시엔 약속 있어", "오후 4시나 5시엔 병원 가야 해")
+
+
+class F18_UnrequestedSchedule(ReplayCase):
+    def test_F1801_recorded_N4_keeps_the_walk(self):
+        """F18-01 [기록 재생] N4는 카드 없이 산책의 다른 시각을 묻고(확인 호출 0), 이어서 시각을 말하면 산책 카드가 된다"""
+        view = self.replay("N4")[-1]
+        self.assertIsNone(view["pending"], view["answer"])
+        self.assertIn("다른 시각", view["answer"])
+        self.assertNotIn("4시", view["answer"])
+        self.assertEqual((self.llm.mismatch, self.llm.stage_calls("schedule_confirm")), ([], []))
+        again = self.replay("N4", ("모레", filled("create", "request", date_text="모레")))[-1]
+        self.assertIsNone(again["pending"], again["answer"])          # 수정 전에는 여기서 '병원 갈 시간' 카드가 나왔다
+        card = self.replay("N4", ("오후 5시", filled("create", "request", time_text="오후 5시")))[-1]["pending"]
+        self.assertIn("산책", (card or {}).get("summary", ""))
+        self.assertIn("오후 5시", card["summary"])
+
+    def check_kept(self, first: tuple[str, dict[str, Any]], text: str, guess: dict[str, Any], awaiting: str) -> None:
+        """확인 LLM이 잘못 동의해도 카드가 없고, 묻던 일정과 질문을 유지한다."""
+        results = self.run_turns([first, (text, guess)], confirms={text: {"answer": "yes", "evidence_text": text}})
+        before, after = (r["conversation_state"]["draft"] for r in results)
+        self.assertIsNone(results[1]["proposed_action"], results[1]["answer"])
+        self.assertIsNotNone(after, results[1]["answer"])
+        self.assertEqual([after[k] for k in ("operation", "title", "target_id")], [before[k] for k in ("operation", "title", "target_id")])
+        self.assertEqual(results[1]["missing_fields"], [awaiting], results[1]["answer"])
+        self.assertNotIn("4시", results[1]["answer"])
+        self.assertEqual(self.llm.stage_calls("schedule_confirm"), [])
+
+    def test_F1802_other_name_or_target_does_not_replace_the_draft(self):
+        """F18-02 [가짜 확인 결과: yes] 등록 중의 새 이름, 변경 중의 다른 대상·새 이름은 모델 표기와 관계없이 묻던 일정을 바꾸지 않는다"""
+        for text in BUSY_TIMES:
+            for mode in ("request", "correction"):
+                for title in ("병원 갈 시간", "병원", "약속"):
+                    if sa._squeeze(title)[:2] not in text:
+                        continue
+                    for key in ("time_text", "new_time_text"):
+                        with self.subTest(text=text, mode=mode, title=title, key=key):
+                            self.check_kept(WALK, text, filled("create", mode, title=title, **{key: "오후 4시"}), "time")
+        for text in ("오후 4시엔 병원 가야 해", "오후 4시에 병원 가야 해"):
+            for mode in ("request", "correction"):
+                with self.subTest(update=text, mode=mode):
+                    self.check_kept(ASK_TIME, text, filled("update", mode, target_text="병원", new_time_text="오후 4시"), "time")
+                    self.check_kept(ASK_TIME, text, filled("create", mode, title="병원", time_text="오후 4시"), "time")
+
+    def test_F1803_other_operation_and_date_question(self):
+        """F18-03 다른 작업(변경·취소·완료)으로 분류하거나 날짜를 묻는 중이어도, 요청하는 말이 없으면 묻던 일정을 유지한다"""
+        text = "오후 4시엔 시장 가야 해"
+        for operation in ("update", "cancel", "complete"):
+            with self.subTest(operation=operation):
+                self.check_kept(WALK, text, filled(operation, "request", target_text="시장", time_text="오후 4시"), "time")
+        for operation in ("create", "cancel"):
+            with self.subTest(update_draft=operation):
+                self.check_kept(ASK_TIME, "오후 4시엔 병원 가야 해", filled(operation, "request", target_text="병원", title="병원"), "time")
+        day = ("오후 2시에 산책 등록해 줘", {"operation": "create", "title": "산책", "time_text": "오후 2시"})
+        results = self.run_turns([day, ("모레는 병원 가야 해", filled("create", "request", title="병원", date_text="모레")),
+                                  ("토요일", filled("create", "request", date_text="토요일"))])
+        self.assertEqual((results[1]["proposed_action"], results[1]["missing_fields"]), (None, ["date"]), results[1]["answer"])
+        after = (results[2]["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+        self.assertEqual((after.get("title"), after.get("start_at")), ("산책", ts.ss.iso(ts.at(28, 14))), results[2]["answer"])
+
+    def test_F1804_real_new_requests_still_start(self):
+        """F18-04 등록·변경·취소를 분명히 요청하면 묻는 중이어도 기존처럼 새 요청을 처리한다"""
+        text = "모레 오후 4시에 병원 가는 일정 등록해 줘"
+        created = self.run_turns([WALK, (text, {"operation": "create", "title": "병원 가는", "date_text": "모레", "time_text": "오후 4시"})])[1]
+        after = (created["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+        self.assertEqual((after.get("title"), after.get("start_at")), ("병원", ts.ss.iso(ts.at(27, 16))), created["answer"])
+        moved = self.run_turns([WALK, ("시장 일정을 내일 오후 6시로 바꿔 줘", {"operation": "update", "target_text": "시장", "new_time_text": "오후 6시"})])[1]
+        self.assertEqual((moved["proposed_action"] or {}).get("type"), "update_schedule", moved["answer"])
+        for say in ("내일 시장 일정 취소해 줘", "내일 시장엔 안 갈래"):
+            cancelled = self.run_turns([WALK, (say, {"operation": "cancel", "target_text": "시장", "date_text": "내일"})])[1]
+            self.assertEqual((cancelled["proposed_action"] or {}).get("type"), "cancel_schedule", cancelled["answer"])
+
+    def test_F1805_questions_and_ordinary_answers_are_unchanged(self):
+        """F18-05 질문·조회·다른 이야기는 기존처럼 넘기고, 이름을 바꾸지 않은 일반 대답('4시에 갈래')은 지금처럼 확인 LLM이 판단한다"""
+        for say, guess in (("오후 4시에 비 와?", {"operation": "other"}), ("내일 일정 알려 줘", {"operation": "query", "query_scope": "date", "date_text": "내일"}),
+                           ("오늘은 날씨가 좋네", {"operation": "other"})):
+            with self.subTest(say=say):
+                result = self.run_turns([WALK, (say, guess)])[1]
+                self.assertNotIn("다른 시각을 말씀해 주세요", result["answer"])
+                self.assertIsNone(result["proposed_action"])
+        say = "오후 4시에 갈래"
+        agreed = self.run_turns([WALK, (say, filled("update", "request", time_text="오후 4시"))], confirms={say: {"answer": "yes", "evidence_text": say}})[1]
+        after = (agreed["proposed_action"] or {"payload": {"after": {}}})["payload"]["after"]
+        self.assertEqual((after.get("title"), after.get("start_at")), ("산책", ts.ss.iso(ts.at(27, 16))), agreed["answer"])
+        self.assertEqual(len(self.llm.stage_calls("schedule_confirm")), 1)
+
+    def test_F1806_graph_saves_only_the_approved_walk(self):
+        """F18-06 그래프 전체: N4와 같은 대답 뒤 '오후 5시'를 말하고 승인하면 산책만 한 번 저장되고, 요청하지 않은 일정은 생기지 않는다"""
+        says = [WALK, (BUSY_TIMES[0], filled("create", "request", title="병원 갈 시간", time_text="오후 4시")),
+                ("오후 5시", filled("create", "request", time_text="오후 5시"))]
+        self.use(ts.ScheduleLLM(understanding={WALK[0]: tod.u(intent="schedule_create")}, schedule=dict(says)))
+        graph, before = self.graph(), self.raw()
+        cards = [self.say(graph, text)["pending"] for text, _ in says]
+        self.assertEqual((cards[:2], self.raw()), ([None, None], before))
+        for _ in (1, 2):
+            sg.press_button(graph, self.thread, "approve", cards[2]["action_id"])
+        doc = self.doc()
+        self.assertEqual((ts.item_of(doc, "산책")["start_at"], len(doc["action_history"])), (ts.ss.iso(ts.at(27, 17)), 1))
+        self.assertEqual([x["title"] for x in doc["schedules"] if "갈 시간" in x["title"]], [])
 
 
 if __name__ == "__main__":
