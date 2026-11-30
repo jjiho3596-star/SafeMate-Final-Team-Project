@@ -1,0 +1,18 @@
+기록: bug5_20261130_165936_7c36b4.jsonl
+장치 확인
+  D1: 통과 {"vulkan_arc": true, "cpu": false, "dropped_igpu": false, "layers": null, "all_layers": false}
+  D2: 통과 {"state": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513, "cli": "100% GPU", "layers": ["37", "37"], "probe": {"status": "ok", "seconds": 4.2, "total_duration_ms": 4209}}
+  D3: 통과 {"tokens": 220, "generation_tokens_per_second": 24.0, "seconds": 9.4, "samples": 23, "busy_samples": 23, "max_engine": {"Compute": 100}, "max_memory_mb": 2388, "error": null, "state": "gpu_memory_full"}
+  D4: 통과 {"device": "xpu:0", "details": {"requested": "xpu", "weights": "xpu:0", "token_input": "xpu:0", "token_output": "xpu:0", "embedding": "xpu:0", "dimensions": 384, "gpu_name": "Intel(R) Arc(TM) 140T GPU (16GB)", "torch": "2.15.0+xpu"}, "error": null}
+Traceback (most recent call last):
+  File "<경로>\test_live_findings.py", line 1027, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "<경로>\test_live_findings.py", line 1023, in main
+    return live(options)
+  File "<경로>\test_live_findings.py", line 786, in live
+    device = device_checks(control, Path(options.server_log), options.server_pid)
+  File "<경로>\test_live_findings.py", line 753, in device_checks
+    b_found = b_index.search("장보기가 힘들 때 도움받을 수 있는 곳")
+              ^^^^^^^^^^^^^^
+AttributeError: 'LivingIndex' object has no attribute 'search'

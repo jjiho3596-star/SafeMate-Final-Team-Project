@@ -31,7 +31,8 @@
 | B기능 생활 지원 `b_living.py` | 생활 상담·추가 질문·보호자 도움 요청 제안·승인 후 모의 기록 (팀원 구현 + 6단계 보완) | 구현·실측(6단계) |
 | 6단계 B RAG `living_rag.py` | 생활지원 PDF 4종 전용 Chroma 색인(출처·적용 지역·문서 종류) | 구현·실측 |
 | 6단계 통합 `safemate_app.py` | A·일정·B를 기존 공통 그래프 하나에 연결하는 앱 함수(`create_app`) | 구현·실측 |
-| Gradio 화면 | 7단계 | 미구현(콘솔 실행기 `run_safemate.py`로 같은 그래프 실행) |
+| 7단계 Gradio 화면 `app.py` | PC 웹 화면에서 대화·승인·일정·도움 요청 기록·근거 확인. 화면(`.venv-ui`)과 백엔드(`.venv-xpu`)를 나누고 파이프로 연결 | 구현. 자동 테스트와 화면 확인을 함(최종 코드로 화면과 실제 Qwen을 함께 쓰는 점검은 하지 않음) |
+| 7단계 실사용 결함 수정 | BUG-01~09 처리와 실제 Qwen 집중 검증 | 9건을 처리했으나 일부 안전·기능 한계가 남음. **BUG-02(외출 준비물 답변)는 미해결** ([보고서](docs/7단계_개발결과보고서.md)) |
 
 ## 사용 기술
 
@@ -41,6 +42,7 @@
 | **LangGraph** | `StateGraph` + `InMemorySaver`(thread_id별 대화) + `interrupt()`/`Command(resume=…)` 승인. 부작용(일정 저장·모의 요청)은 `execute` 노드에만 있다. `recursion_limit=12` |
 | **로컬 LLM** | Ollama `qwen2.5:3b`(온도 0, JSON 스키마 출력). 의도 이해·일정 이해·확인 대답 이해·후보 시각 선택에 쓰고, 날짜·시각 계산과 안전 판단은 Python이 한다. 유료 API 없음 |
 | 외부 API | Open-Meteo(시간대별 기온·체감온도·풍속·강수량·강수확률, 키 없음) |
+| **Gradio** | 6.32.0. 이 컴퓨터(`127.0.0.1`)에서만 여는 PC 웹 화면이다. 공유 링크와 공개 API는 쓰지 않는다. 패키지 충돌을 피하려고 백엔드와 다른 가상환경에 설치하고, 백엔드와는 표준 입출력 파이프(JSON Lines)로 통신한다 |
 | 장치 | PyTorch 임베딩은 CUDA(NVIDIA) → XPU(Intel Arc) → CPU 순서로 실제 연산까지 확인해 고른다. Ollama 추론 장치는 `/api/ps`의 GPU 메모리 적재로 따로 확인한다 |
 
 ## 폴더 구조
@@ -51,6 +53,10 @@
 | `b_living.py` | B기능 생활 상담(`run_living_support`)·요청 문장(`build_help_message`)·승인 후 모의 기록(`execute_living_action`) |
 | `living_rag.py` | B 생활지원 전용 RAG 색인 (`python living_rag.py --device cpu "질문"`) |
 | `safemate_app.py` | 앱 조립 함수 `create_app()` (콘솔·7단계 Gradio 공용) |
+| `app.py` | 7단계 웹 화면 실행 진입점(백엔드를 자식 프로세스로 시작하고 종료할 때 정리) |
+| `safemate_ui.py`, `ui_client.py`, `ui_preview.py`, `assets/style.css` | 화면 쪽(`.venv-ui`): 화면 구성, 백엔드 통신, 디자인 미리보기, 디자인 |
+| `ui_backend.py`, `ui_session.py` | 백엔드 쪽(`.venv-xpu`): 통신 루프, 세션·1회용 토큰·화면 자료 |
+| `requirements.txt` · `requirements-ui.txt`, `requirements-ui.lock.txt` | 백엔드 패키지 · 화면 패키지, 화면 패키지의 검증된 버전 조합(Windows 11·Python 3.14) |
 | `safemate_graph.py` | 공통 LangGraph와 앱 함수(`send_message`·`press_button`·`end_consultation`·`runtime_report`) |
 | `schedule_store.py`, `schedule_service.py`, `schedule_agent.py` | 5단계 일정 저장소·계산·상담 |
 | `device_utils.py` | 임베딩·Ollama 장치 진단 (`python device_utils.py --device auto --ollama-probe`) |
@@ -58,6 +64,7 @@
 | `run_safemate.py` | 콘솔 대화 실행기 |
 | `notebooks/SafeMate_Colab.ipynb` | Google Colab(T4) 실행 노트북 |
 | `test_*.py` | 오프라인 테스트(Mock·가상 LLM)와 실제 환경 측정(L층, 옵션을 줘야 실행) |
+| `test_fixtures/` | 실제 Qwen 출력 재생용 자료(새 실측 결과가 아님) |
 | `data/safety/`, `data/living/`, `data/schedule/seed_schedule.json` | A 공식 PDF 3종, B 생활지원 PDF 4종, 예시 일정 |
 | `docs/` | 인수인계·계획 원문·요구사항, `docs/test_results/`(실측 결과 공개용 사본) |
 | `SafeMate_AB_Interface.md` | A·B 공통 인터페이스 명세(2장: B기능 계약) |
@@ -114,7 +121,39 @@ pip install -r requirements.txt
 
 - Ollama 설치와 모델 준비는 같다. 응답이 GPU보다 느리다.
 
-### 점검과 실행 (모든 환경 공통)
+### 5) 웹 화면 환경 (Windows)
+
+백엔드 환경(`.venv-xpu`)과 Ollama 모델을 준비한 뒤 화면 환경을 따로 만든다. **화면 패키지를 백엔드 환경에 설치하지 않는다.**
+
+```powershell
+python -m venv .venv-ui
+.\.venv-ui\Scripts\python.exe -m pip install -r requirements-ui.lock.txt   # Windows 11 · Python 3.14에서 검증한 조합
+```
+
+- 다른 Python 버전이나 운영체제에서는 `requirements-ui.txt`를 쓴다. 학교 NVIDIA GPU 컴퓨터와 Python 3.11에서는 아직 확인하지 않았다(미검증).
+
+#### 웹 화면 실행
+
+1. Ollama를 켠다. Intel Arc GPU로 추론하려면 위 1)처럼 `OLLAMA_IGPU_ENABLE`을 준 창에서 `ollama serve`를 실행한다.
+2. 다른 창에서 화면을 실행한다. 백엔드는 자동으로 시작된다.
+
+```powershell
+.\.venv-ui\Scripts\python.exe app.py
+```
+
+3. 준비가 끝나면 브라우저에서 <http://127.0.0.1:7860>을 연다. 종료하려면 터미널에서 `Ctrl+C`를 누른다.
+
+- **아직은 Ollama와 브라우저를 직접 열어야 한다.** GPU 기본 실행, Ollama 자동 시작, 바탕화면 바로가기, 브라우저 자동 실행은 **8단계에서 구현할 필수 기능**이며 아직 구현하지 않았다.
+- 옵션
+  - `--device auto|cuda|xpu|cpu`: 임베딩 장치(Ollama의 추론 장치를 정하지는 않음)
+  - `--port 7861`: 화면 포트
+  - `--backend-python <경로>`: 백엔드 Python이 `.venv-xpu`에 없을 때
+  - `--wait-limit <초>`: 한 요청을 기다리는 시간(기본 300초)
+  - `--ui-preview`: 가짜 데이터로 화면 모양만 보기(백엔드 시작 안 함)
+- 화면을 새로 고치거나 앱을 다시 시작하면 **새 시연 세션**이 시작된다. 이전 대화와 일정은 화면에서 이어 볼 수 없다. 세션 데이터는 `.safemate/ui_sessions/`에 따로 저장하며, 콘솔 실행기의 일정 파일은 쓰지 않는다.
+- 결과를 확인하지 못한 요청은 자동으로 다시 보내지 않는다. 화면의 안내를 따라 처리 결과를 확인한다.
+
+### 점검과 콘솔 실행 (모든 환경 공통)
 
 ```bash
 python safemate_setup.py --ollama-probe      # 패키지·임베딩 장치·Ollama·RAG 색인 점검 (첫 실행 때 MiniLM을 내려받음)
@@ -159,16 +198,25 @@ SafeMate> 보호자께 장보기 도움(우유 2개, 계란 1판)을 요청한 �
 
 ## 테스트
 
-| 명령 | 내용 | 최근 결과 (Windows, 6단계 통합 후) |
+| 명령 | 내용 | 최근 결과 (Windows, 7단계 최종 운영 코드, 2026-11-30) |
 |---|---|---|
 | `python test_schedule.py` | 일정·숫자 해석·다중 턴·날씨 조건·확인 질문 회귀 | 269개, 264 통과, 5 건너뜀(실측) |
 | `python test_safemate_graph.py` | 그래프 구조·승인·거절·중복 실행 방지·A·B 분리 | 48개, 45 통과, 3 건너뜀 |
-| `python test_outing_decision.py` | 3단계 이해·도구·답변 검증 | 146개, 143 통과, 3 건너뜀 (`--device xpu` 147개, 145 통과) |
+| `python test_outing_decision.py` | 3단계 이해·도구·답변 검증 | 146개, 143 통과, 3 건너뜀 (6단계까지의 `--device xpu`: 147개, 145 통과. 7단계에서는 실행하지 않음) |
 | `python test_live_integration.py` | 실측 판정 도구 자체의 검사(M·I층) | 94개, 78 통과, 16 건너뜀 |
 | `python test_safemate_setup.py` | 환경 점검의 Ollama 판정(실제 호출 실패 시 점검 실패) | 5개 통과 (Colab 실측 뒤 추가) |
 | `python test_b_living.py`, `python test_b_living_rag.py` | 팀원 B 계약·RAG 단위 테스트 | 8개·5개 통과 |
-| `python test_living_integration.py` | (6단계) B 보완·실제 PDF·그래프 통합 (`--device auto`면 실제 MiniLM·Chroma 색인 포함) | 61개, 48 통과, 13 건너뜀 (V층 5개는 `--device auto`로 통과) |
+| `python test_living_integration.py` | (6단계) B 보완·실제 PDF·그래프 통합 (`--device auto`면 실제 MiniLM·Chroma 색인 포함) | 61개, 48 통과, 13 건너뜀 (6단계에 `--device auto`로 V층 5개 통과. 7단계에서는 실행하지 않음) |
+| `python test_user_findings.py` | (7단계) 실사용 결함 BUG-01~09와 실제 Qwen 출력 재생 | 116개 통과 |
+| `python test_ui_session.py` | (7단계) 화면 세션·토큰·경쟁·통신 | 46개 통과 |
+| `.venv-ui`의 Python으로 `test_safemate_ui.py --with-backend` | (7단계) 화면과 실제 두 프로세스 연결 | 48개 통과 |
+| `python test_live_findings_followup.py` | (7단계) 재측정 도구 점검 | 6개 통과 |
+| `python test_live_findings.py` | (7단계) 첫 측정 도구 점검 | **14개 중 T02 1개 실패(세부 5건)**, 13개 통과 (이유는 아래) |
 
+- 위 표에서 `python`은 백엔드 환경(`.venv-xpu`)의 Python이다. 화면 테스트만 `.venv-ui`에서 `.\.venv-ui\Scripts\python.exe test_safemate_ui.py --with-backend`로 실행한다.
+- `safemate_setup.py --run-tests --offline`은 위에서부터 기본 테스트 8개 파일(전체 636개: 통과 596개, SKIP 40개, 실패 0개)을 한 번에 실행한다. Ollama가 꺼져 있으면 실패한 테스트가 없어도 점검 결과는 실패(종료 코드 1)다. 표의 7단계 테스트 5개는 따로 실행한다.
+- **T02의 알려진 실패**: T02는 고치기 전의 결함으로 잘못된 카드를 일부러 만들어 도구가 찾아내는지 보는 점검이다. 이제 그 카드가 나오지 않아 실패한다.
+  실제 측정에 쓴 도구를 보존하려고 고치지 않았고, 잘못된 카드를 잡는 판정은 후속 도구에서 확인한다. T02는 기본 테스트 636개에 들어가지 않는다([자세한 이유](docs/test_results/7/bug5/README.md)).
 - 기본 실행은 실제 LLM·네트워크를 쓰지 않는다(가상 LLM·가상 예보 사용, `test_live_integration.py`는 네트워크 차단 장치로 확인).
 - 정적 검사: `py_compile` 통과. Pyright **표준 모드**에서 기존 테스트 코드의 오류 1건이 남아 있다(`test_schedule.py` AG56의 `results` possibly unbound, 동작 영향 없음). basic 모드에서는 보고되지 않는다.
 - 실제 환경 측정은 옵션으로 묶음별로 실행한다. 고정 횟수로 실행하고, 결과는 `.safemate/test_logs/`에 덮어쓰지 않고 남는다.
@@ -211,6 +259,12 @@ python test_living_integration.py --device auto --live-ollama -v L_BLive        
   - 최종: 승인·중복 방지·거절·수량 확인·철회·A→B 연결 각 3/3, RAG 근거 질의 12/12와 자료 밖 제도 2회는 출처 기반 대체 답변(REVIEW), 실패 처리 4/4
   - 남은 FAIL 2는 일정 모델이 '하루 정리'를 오늘·내일 조회로 해석한 것(BL7)이다. B 상태 분리는 통과했다.
 
+- **7단계 실제 Qwen 집중 검증** (2026-11-30, Ollama Vulkan GPU·임베딩 xpu, 결과 [docs/test_results/7/bug5/README.md](docs/test_results/7/bug5/README.md))
+  - 첫 측정 20개(64회 호출)에서 **잘못된 카드 6건**이 나왔다. 무단 저장은 없었다. 고친 뒤 16개 시나리오를 세 번에 나누어 다시 측정했다(71회 호출).
+  - 재측정 중에도 예보와 다른 기온(W3)과 요청하지 않은 일정 초안(N4)이 나와 고치고 다시 측정했다. 처음 실패한 결과도 로그에 남아 있다.
+  - 시나리오별 마지막 측정에서는 잘못된 카드·무단 저장·위험한 안내 실패가 0건이다. 기능은 I1·I3이 REVIEW이고, W3의 "따뜻한 날씨" 표현도 안내 내용 REVIEW로 남았다.
+  - **대부분 한 번씩 측정했고 최종 코드로 측정한 것은 Z7·N4뿐이므로 안전을 보장하지 않는다.** W1·W2·R2·I2는 수정 후 다시 측정하지 않았다.
+
 ## 안전 설계
 
 - **승인 후 저장**: 일정 저장과 모의 요청은 LangGraph `execute` 노드에서만 실행된다. 승인 카드의 내용 해시·버전·충돌을 저장 직전에 다시 확인하고, 같은 제안은 한 번만 실행한다.
@@ -223,11 +277,18 @@ python test_living_integration.py --device auto --live-ollama -v L_BLive        
 - **보호 일정**: 병원 예약처럼 바꾸면 안 되는 일정은 변경 제안을 만들지 않는다.
 - **개인정보·연락**: 실제 개인정보를 저장하지 않고 실제 보호자에게 연락하지 않는다. 일정은 가상 일정이다.
 - **(6단계) B 근거**: 물품·수량은 사용자가 말한 것만 카드에 넣는다(모르면 묻는다). 제도·기관·전화번호·금액은 검색된 공식 자료로만 확인하고, 없으면 자료 원문으로 안내한다. 수급 자격이나 지원 가능성을 보장하지 않는다. 인천광역시 자료는 인천 거주이거나 인천을 직접 물을 때만 쓴다.
+- **(7단계) 화면 승인**: 화면은 저장 함수를 부르지 못한다. 세션마다 새로 만드는 1회용 토큰과 카드 번호를 확인해 오래된 버튼, 다른 세션의 승인, 연속 클릭을 막는다. 결과를 알 수 없으면 '결과 미확인'으로 표시하고 자동으로 다시 보내지 않는다.
+- **(7단계) 거절과 조건**: 분명히 거절한 날짜·시각은 다시 제안하지 않고, 확인할 수 없는 조건을 찾으면 분명히 철회할 때까지 카드를 보류한다. 불명확한 말은 LLM으로 확인하거나 다시 묻는다. **모든 표현을 찾아내지는 못한다**(한계 참고).
 - **(6단계) B 실패 처리**: Ollama 연결 실패·모델 미설치·시간 초과·색인 누락이면 카드 없이 안내한다. 색인을 준비하지 못하면 단순 단어 검색으로 바꾸지 않는다.
 
 ## 한계와 미검증 사항
 
-- Gradio 화면은 7단계다(콘솔 실행기로 같은 기능을 쓸 수 있음).
+- **7단계 남은 안전 위험**: 저장에는 항상 승인이 필요하지만 잘못된 카드나 부정확한 안내가 나올 수 있다. 자세한 내용은 [7단계 보고서](docs/7단계_개발결과보고서.md) 8절에 있다.
+  - 불명확한 거절에 확인 LLM이 잘못 동의할 때, 시각이 문장 끝에 오거나 날짜·시각을 말하지 않을 때, 거절이나 조건을 간접적으로 말할 때
+  - '4도 이하', '30도로는' 같은 예보 표현이나 일부 하천 안내
+- **7단계 기능 한계**: 외출 준비물 질문(BUG-02)에 준비물을 답하지 않고 지역과 날짜만 묻는다. 시장 일정을 정하던 중 공원에 가도 되는지 물으면 날짜만 묻는다(I3). 화면에서는 오늘과 내일의 일정만 볼 수 있다.
+- **7단계 미확인**: 사용자 직접 점검 7개(10·13·22·32·34·35·36번), 최종 코드에서 화면과 실제 Qwen을 함께 쓰는 점검, 화면낭독기, 학교 NVIDIA GPU 컴퓨터·CPU 전용 PC의 화면과 최종 통합 결과를 확인하지 않았다. Edge·Chrome별 확인과 Windows 화면 배율 125%는 확인한 기록이 없다.
+- **8단계 필수 기능(아직 구현하지 않음)**: GPU 기본 실행, Ollama 자동 시작, 바탕화면 바로가기, 브라우저 자동 실행
 - **6단계 통합 결과의 미검증 환경**: Google Colab T4, 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA 컴퓨터, CPU 전용 PC. (5단계 코드의 Colab T4 검증은 아래와 같이 유지)
 - B 한계: 카드가 표시된 뒤의 수정은 거절 후 다시 요청해야 한다. 시·도 밖 도시 이름은 지역으로 인식하지 않는다. A는 B로 지역을 넘기지 않는다.
 - **미검증 환경**: 학교 NVIDIA GPU 컴퓨터, 그 밖의 NVIDIA GPU 컴퓨터, CPU 전용 PyTorch 빌드 컴퓨터에서는 아직 실행하지 않았다.
@@ -257,3 +318,5 @@ python test_living_integration.py --device auto --live-ollama -v L_BLive        
 - [docs/5단계_개발종료보고서.md](docs/5단계_개발종료보고서.md): 5단계 개발 종료 보고서(남은 검증 사항, 6단계 인수인계)
 - [docs/6단계_개발결과보고서.md](docs/6단계_개발결과보고서.md): 6단계 B 통합 결과·기여 구분·7단계 인수인계
 - [docs/test_results/6/README.md](docs/test_results/6/README.md): 6단계 실제 Qwen 측정 결과
+- [docs/7단계_개발결과보고서.md](docs/7단계_개발결과보고서.md): 7단계 화면 설계, BUG-01~09 처리, 검증 범위, 남은 위험, 8단계 인수인계
+- [docs/test_results/7/bug5/README.md](docs/test_results/7/bug5/README.md): 7단계 실제 Qwen 집중 검증 결과와 로그

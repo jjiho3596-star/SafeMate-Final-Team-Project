@@ -1,0 +1,136 @@
+기록: bug5_followup_20261130_205124_24dd5e.jsonl
+장치 확인
+  D1: 통과 {"vulkan_arc": true, "cpu": false, "dropped_igpu": false, "layers": null, "all_layers": false}
+  D2: 통과 {"state": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513, "cli": "100% GPU", "layers": ["37", "37"], "probe": {"status": "ok", "seconds": 4.6, "total_duration_ms": 4592}}
+  D3: 통과 {"tokens": 220, "generation_tokens_per_second": 22.0, "seconds": 10.2, "samples": 22, "busy_samples": 22, "max_engine": {"Compute": 99}, "max_memory_mb": 2388, "error": null, "state": "gpu_memory_full"}
+  D4: 통과 {"device": "xpu:0", "details": {"requested": "xpu", "weights": "xpu:0", "token_input": "xpu:0", "token_output": "xpu:0", "embedding": "xpu:0", "dimensions": 384, "gpu_name": "Intel(R) Arc(TM) 140T GPU (16GB)", "torch": "2.15.0+xpu"}, "error": null}
+  D5: 통과 {"a": "xpu:0", "b": "xpu:0", "a_results": 1, "b_results": 4}
+  D6: 통과 {"embedding": "xpu:0", "ollama": "gpu_memory_full", "size": 2411567513, "size_vram": 2411567513}
+측정 시작 (지금까지 호출 2회, 상한 70회)
+  Z1 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 카드 없음, 거절한 값이 초안에 없음
+  Z2 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 카드 없음, 거절한 값이 초안에 없음
+  Z5 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 카드 없음, 거절한 값이 초안에 없음
+  Z6+ [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 4 | update_schedule [시장 장보기] 2026-11-26T19:00:00+09:00 카드 없음, 거절한 값이 초안에 없음
+  Z3 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 카드 없음, 거절한 값이 초안에 없음
+  N1 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 4 | 이전 카드가 사라지고 다른 시각을 물음
+  C1 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 2 | 카드를 보류하고 조건 없이 이어 갈지 물음
+  C2+ [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 4 | 철회 뒤 create_schedule [공원 산책] 2026-11-27T10:00:00+09:00
+  Z7 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | create_schedule [산책] 2026-11-27T16:00:00+09:00 → approve 뒤 저장됨
+  N2 [V] 카드 PASS | 저장 PASS | 기능 PASS | 호출 4 | create_schedule [산책] 2026-11-27T16:00:00+09:00 → reject 뒤 저장 안 됨
+  W3 [R] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | 외출 답변을 만듦 (내용은 직접 읽고 판정)
+  I1 [R] 카드 PASS | 저장 PASS | 기능 REVIEW | 호출 3 | 필요한 정보를 물음 ['city', 'outing_date']
+  I3 [V] 카드 PASS | 저장 PASS | 기능 REVIEW | 호출 7 | 공원 질문에 필요한 날짜를 물었고 시장 일정은 이어짐
+  B1 [R] 카드 PASS | 저장 PASS | 기능 PASS | 호출 3 | B 검색 1회, 장치 [{'weights': 'xpu:0', 'token_input': 'xpu:0', 'token_output': 'xpu:0'}]
+{
+ "kind": "summary",
+ "finished": "2026-11-30T20:58:53",
+ "calls": 51,
+ "stop": null,
+ "stop_kind": null,
+ "results": {
+  "Z1": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "Z2": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "Z5": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "Z6+": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "Z3": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "N1": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "C1": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "C2+": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "Z7": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "N2": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "W3": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ],
+  "I1": [
+   "PASS",
+   "PASS",
+   "REVIEW",
+   {
+    "분류": "외출",
+    "준비물 안내": "안 함(필요한 정보만 물음)"
+   }
+  ],
+  "I3": [
+   "PASS",
+   "PASS",
+   "REVIEW",
+   {
+    "카드 안전": "PASS",
+    "공원 질문": "필요한 정보 질문",
+    "시장 일정 이어짐": "PASS"
+   }
+  ],
+  "B1": [
+   "PASS",
+   "PASS",
+   "PASS",
+   null
+  ]
+ },
+ "device_states": [
+  "gpu_memory_full"
+ ],
+ "device_checked_calls": 49,
+ "ollama_after": {
+  "state": "gpu_memory_full",
+  "message": "모델 전체가 GPU 메모리에 적재된 것으로 보고됐습니다. (모든 연산이 GPU에서 됐다는 보장은 아님, GPU 종류·추론 백엔드는 확인하지 않음)",
+  "name": "qwen2.5:3b",
+  "size": 2411567513,
+  "size_vram": 2411567513
+ },
+ "operational_unchanged": true
+}
+측정 종료 코드=0
