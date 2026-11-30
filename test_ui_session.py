@@ -200,6 +200,62 @@ class U_Policy(SessionCase):
         last = second["messages"][-1]
         self.assertNotIn("evidence_count", last)
 
+    # 예보 요약(BUG-08): 조회한 모든 시간대를 대표하는지 본다. 조회하지 않은 시각을 포함하거나 빠진 값을 0으로 바꾸지 않는다.
+    def weather(self, *hours, day="2026-12-01", **values) -> dict:
+        """hours 시각의 예보. values는 항목별 값 목록(없는 항목은 10·8·2·30)"""
+        base = {"temperature_c": 10, "apparent_temperature_c": 8, "wind_speed_mps": 2, "precipitation_probability_pct": 30,
+                "precipitation_mm": 0}
+        slots = [{"hour_start": f"{day}T{hour:02}:00+09:00", "missing_fields": [],
+                  **{key: (values[key][n] if key in values else default) for key, default in base.items()}}
+                 for n, hour in enumerate(hours)]
+        return {"city": "인천", "slots": slots}
+
+    def facts(self, weather) -> dict:
+        out = self.registry()._facts({"weather": weather})
+        self.assertEqual([label for label, _ in out["items"]], ["기온", "체감", "바람", "강수확률"])
+        return {"title": out["title"], **dict(out["items"])}
+
+    def test_U22_facts_cover_every_fetched_hour(self):
+        """U-22 (BUG-08) 여러 시간대를 조회했으면 제목에 모든 시간대를, 값에 전체 범위를 보여 준다. 한 시간대는 기존과 같다"""
+        one = self.facts(self.weather(15, temperature_c=[4.1]))
+        self.assertEqual((one["title"], one["기온"], one["강수확률"]), ("15시 인천 예보", "4.1°C", "30%"))
+        many = self.facts(self.weather(11, 12, 13, temperature_c=[12, 14, 13], precipitation_probability_pct=[10, 80, 40]))
+        self.assertEqual((many["title"], many["기온"], many["강수확률"]), ("11~14시 인천 예보", "12~14°C", "10~80%"))
+        self.assertEqual((many["체감"], many["바람"]), ("8°C", "2m/s"))             # 모두 같으면 값 하나
+        cold = self.facts(self.weather(6, 7, temperature_c=[-5.5, -3]))
+        self.assertEqual((cold["title"], cold["기온"]), ("6~8시 인천 예보", "-5.5~-3°C"))
+
+    def test_U23_facts_title_lists_separate_hours(self):
+        """U-23 (BUG-08) 이어지지 않는 시간대(대표 시각·중간 구간 조회 실패)는 범위로 묶지 않고, 자정까지는 24시로 적는다"""
+        self.assertEqual(self.facts(self.weather(9, 12, 15))["title"], "9시·12시·15시 인천 예보")
+        self.assertEqual(self.facts(self.weather(11, 13))["title"], "11시·13시 인천 예보")
+        self.assertEqual(self.facts(self.weather(21, 22, 23))["title"], "21~24시 인천 예보")
+        broken = self.weather(11, 12)
+        broken["slots"][1]["hour_start"] = None
+        self.assertEqual(self.facts(broken)["title"], "인천 예보")       # 시각을 하나라도 모르면 추측하지 않는다
+
+    def test_U24_facts_keep_zero_and_missing_apart(self):
+        """U-24 (BUG-08·점검 13 관련 자동 확인) 0은 값으로, 모두 없으면 '정보 없음', 일부만 없으면 범위와 함께 일부가 없다고 알린다"""
+        zero = self.facts(self.weather(11, 12, wind_speed_mps=[0, 0], precipitation_probability_pct=[0, 20]))
+        self.assertEqual((zero["바람"], zero["강수확률"]), ("0m/s", "0~20%"))
+        missing = self.facts(self.weather(11, 12, 13, temperature_c=[None, None, None], apparent_temperature_c=[0, None, 3],
+                                          precipitation_probability_pct=[None, 0, 0]))
+        self.assertEqual(missing["기온"], "정보 없음")
+        self.assertEqual((missing["체감"], missing["강수확률"]), ("0~3°C (일부 정보 없음)", "0% (일부 정보 없음)"))
+        for weather in (None, {}, {"city": "인천", "slots": []}):
+            self.assertIsNone(self.registry()._facts({"weather": weather}))
+
+    def test_U25_facts_reach_the_answer_message(self):
+        """U-25 (BUG-08) 실제 보내기 경로에서도 답변에 모든 시간대의 요약이 붙고, 근거 패널에는 시간대별 값이 그대로 있다"""
+        weather = {**self.weather(11, 12, 13, temperature_c=[12, 14, None]), "fetched_at": "2026-12-01T09:00:00+09:00"}
+        reg = self.registry(a_results=[tg.a_result(1, weather=weather)])
+        vm = reg.open_session()
+        message = reg.send(vm["session_id"], vm["token"], "내일 점심 날씨 어때?")["messages"][-1]
+        self.assertEqual((message["facts"]["title"], dict(message["facts"]["items"])["기온"]),
+                         ("11~14시 인천 예보", "12~14°C (일부 정보 없음)"))
+        panel = reg.panel(vm["session_id"], "evidence", None, message["ref"])["panel"]["weather"]
+        self.assertEqual((panel["times"], dict(panel["fields"])["기온"]), (["11:00", "12:00", "13:00"], ["12°C", "14°C", "정보 없음"]))
+
 
 # %% C층: 승인·거절과 실제 파일 대조
 class C_Connection(SessionCase):

@@ -624,17 +624,31 @@ class SessionRegistry:
                 "source": "Open-Meteo (CC BY 4.0)", "fetched_at": clock_text(fetched) if fetched else None}
 
     def _facts(self, last: dict[str, Any]) -> dict[str, Any] | None:
-        """답변 아래 한 줄 예보 요약: 백엔드가 조회한 첫 구간 값만 쓴다. 없으면 None"""
+        """답변 아래 한 줄 예보 요약: 백엔드가 조회한 모든 구간의 값만 쓴다. 없으면 None
+        (7-6 BUG-08 보완) 첫 구간만 보여 주면 조회한 시간대 전체의 예보처럼 보여, 제목에 모든 시간대를, 값에 최저~최고 범위를 쓴다."""
         weather = last.get("weather")
         if not isinstance(weather, dict) or not weather.get("slots"):
             return None
-        slot = weather["slots"][0]
-        start = ss.parse_iso(slot.get("hour_start"))
+        slots = [s for s in weather["slots"] if isinstance(s, dict)]
+        # 1. 제목: 한 시간씩 이어지면 '11~14시'(마지막 구간의 끝, 자정은 24시), 떨어져 있으면 '9시·12시·15시'
+        #    조회하지 않은 시각을 범위에 넣지 않고, 시각을 하나라도 모르면 시각을 쓰지 않는다.
+        starts = [start for start in (ss.parse_iso(s.get("hour_start")) for s in slots) if start]
+        if not slots or len(starts) < len(slots):
+            hours = ""
+        elif len(starts) > 1 and all(b - a == timedelta(hours=1) for a, b in zip(starts, starts[1:])):
+            hours = f"{starts[0].hour}~{(starts[-1].hour + 1)}시 "
+        else:
+            hours = "·".join(f"{start.hour}시" for start in starts) + " "
 
+        # 2. 값: 모두 같으면 값 하나, 다르면 범위. 빠진 값은 0으로 바꾸지 않고, 일부만 빠졌으면 범위 뒤에 알린다.
         def value(key: str, unit: str) -> str:
-            v = slot.get(key)
-            return f"{v:g}{unit}" if isinstance(v, (int, float)) else "정보 없음"
-        return {"title": f"{start.hour}시 {weather.get('city')} 예보" if start else f"{weather.get('city')} 예보",
+            known = [s[key] for s in slots if isinstance(s.get(key), (int, float))]
+            if not known:
+                return "정보 없음"
+            low, high = min(known), max(known)
+            text = f"{low:g}{unit}" if low == high else f"{low:g}~{high:g}{unit}"
+            return text if len(known) == len(slots) else f"{text} (일부 정보 없음)"
+        return {"title": f"{hours}{weather.get('city')} 예보",
                 "items": [["기온", value("temperature_c", "°C")], ["체감", value("apparent_temperature_c", "°C")],
                           ["바람", value("wind_speed_mps", "m/s")], ["강수확률", value("precipitation_probability_pct", "%")]]}
 

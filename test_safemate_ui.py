@@ -68,6 +68,24 @@ class R_Render(unittest.TestCase):
         self.assertIn("예보 원문 보기", with_facts)
         self.assertIn(ui.esc("• 기온 4.1°C")[2:], with_facts)
 
+    def test_R07_facts_show_missing_and_zero(self):
+        """R-07 예보 요약은 '정보 없음'과 0, 범위와 일부 누락 안내를 받은 그대로 보여 준다(0을 숨기거나 바꾸지 않음)"""
+        items = [["기온", "정보 없음"], ["체감", "0~3°C (일부 정보 없음)"], ["바람", "0m/s"], ["강수확률", "0%"]]
+        html = ui._answer_html("본문\n\n[확인한 예보] (값)\n• 기온 확인 안 됨", {"title": "11~14시 인천 예보", "items": items})
+        self.assertIn("11~14시 인천 예보", html)
+        for label, value in items:
+            self.assertIn(f'<span class="sm-fact-k">{label}</span> <span class="sm-fact-v">{ui.esc(value)}</span>', html)
+
+    def test_R08_waterside_note_is_body_text_above_facts(self):
+        """R-08 하천 안내(제목 줄 + 본문 줄)는 작은 구역 설명이 아니라 일반 본문으로, 예보 요약보다 위에 나온다"""
+        note = "하천·계곡 같은 물가의 실제 수위, 상류에 내린 비, 출입 통제 여부는 확인하지 못했어요."
+        html = ui._answer_html(f"하천은 피하세요.\n\n물가 안전 안내\n{note}\n\n[공식 안전 안내] (원문)\n• “수칙”\n\n[확인한 예보] (값)\n• 기온 4.1°C",
+                               {"title": "15시 인천 예보", "items": [["기온", "4.1°C"]]})
+        self.assertIn(f'<div class="sm-ans-block"><p class="sm-ans-p">물가 안전 안내</p><p class="sm-ans-p">{note}</p></div>', html)
+        self.assertLess(html.index(note), html.index("sm-ans-facts"))
+        self.assertLess(html.index(note), html.index('class="sm-ans-sec"'))
+        self.assertEqual(html.count('class="sm-ans-sec"'), 2)
+
     def test_R04_card_structure_and_fallback(self):
         """R-04 카드: 구조화 값이 있으면 항목으로, 없으면 원문. B는 모의 안내·보호자 문장이 항상 포함"""
         help_card = ui.render_card(ui_preview.CARD_HELP)

@@ -201,6 +201,8 @@ WATERSIDE = re.compile(r"(?:하천|개천(?!절)|개울|냇가|냇물|계곡|둔
 WATERSIDE_NOTE = ("하천·계곡 같은 물가의 실제 수위, 상류에 내린 비, 출입 통제 여부는 확인하지 못했어요. "
                   "비 예보가 없어도 물가가 안전하다는 뜻은 아니에요. 가시기 전에 현장 안내와 통제 여부를 꼭 확인하시고, "
                   "확인하기 어려우면 가지 마세요.")
+# 답변에 붙이는 모양: [이름표]로 시작하면 화면이 작고 흐린 구역 글로 보여 주므로, '제목 줄 + 본문 줄'인 일반 문단으로 둔다.
+WATERSIDE_BLOCK = "물가 안전 안내\n" + WATERSIDE_NOTE
 _WATER_GO = (r"(?:(?<![가-힣])(?:나|들어)?가(?=[시셔실도면기는볼]|\s*보)|다녀오|다녀와|다니|노시|노셔|놀기|놀아|놀다\s*오|"
              r"산책|걸으|나들이|외출|방문|즐기|들르)[가-힣]*")
 WATER_PERMIT = re.compile(
@@ -2612,7 +2614,7 @@ def compose_answer(data, result):
     # 2. 본문 → (물가 외출이면 확인하지 못한 항목) → 공식 안내(원문 인용) → 확인한 예보와 출처 → 추가 질문 순서로 붙인다.
     parts = [data["answer"].strip()]
     if WATERSIDE_NOTE in result["limitations"]:
-        parts.append("[물가 안전 안내] " + WATERSIDE_NOTE)
+        parts.append(WATERSIDE_BLOCK)
     if guidance:
         lines = ["[공식 안전 안내] (검색된 문서의 원문을 그대로 옮겼어요)"]
         for g in guidance:
@@ -2659,9 +2661,9 @@ def fallback_answer(result, question="", hint=""):
                      "잠시 후 다시 물어봐 주세요.")
 
     # 2-1. (7단계 BUG-01) 물가 외출이면 예보만 보고 안전하다고 여기지 않도록 확인하지 못한 항목을 알린다.
-    # 지역·날짜만 되묻는 턴에는 붙이지 않는다. (다음 턴의 답변에 붙음)
+    # 지역·날짜만 되묻는 턴에는 붙이지 않는다. (다음 턴의 답변에 붙음) 앞뒤를 빈 줄로 나눠 예보·공식 안내와 섞이지 않게 한다.
     if WATERSIDE_NOTE in result["limitations"] and (lines or not question):
-        lines.append("[물가 안전 안내] " + WATERSIDE_NOTE)
+        lines.append(f"\n{WATERSIDE_BLOCK}\n")
 
     # 3. 공식 문서: 검색된 원문 문장을 글자 그대로 인용하고 출처를 붙인다. 근거를 찾지 못했으면 그 사실만 알린다.
     # (수정) 인용할 문장이 없는 근거('3.'처럼 번호만 남은 발췌)는 공식 안내로 보여 주지 않는다.
@@ -2683,7 +2685,7 @@ def fallback_answer(result, question="", hint=""):
         lines.append(question)
     if not lines:
         lines.append("죄송해요, 지금은 답변을 정리하지 못했어요. 한 번만 다시 말씀해 주시겠어요?")
-    return "\n".join(lines), guidance
+    return "\n".join(lines).strip("\n"), guidance
 
 
 # %% 빈 결과 딕셔너리 함수

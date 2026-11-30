@@ -722,7 +722,7 @@ class F01_Waterside(AnswerCase):
                 self.assert_accepted(result, text)
                 for word in ("수위", "상류", "출입 통제", "확인하지 못했어요", "[확인한 예보]"):
                     self.assertIn(word, result["answer"])
-                self.assertEqual(result["answer"].count("[물가 안전 안내]"), 1)
+                self.assertEqual(result["answer"].count("물가 안전 안내"), 1)
 
     def test_F0104_rewrite_and_fallback_keep_the_note(self):
         """F01-04 문제가 있으면 한 번만 다시 쓰고, 대체 답변·예보 실패·비 예보가 있을 때에도 물가 안내가 나온다"""
@@ -740,6 +740,27 @@ class F01_Waterside(AnswerCase):
         for result in (blocked, failed, wet):
             self.assertEqual(result["decision"]["answer_source"], "python_fallback")
             self.assertIn("출입 통제", result["answer"])
+
+    def test_F0110_note_is_a_plain_block_before_sections(self):
+        """F01-10 하천 안내는 [이름표] 구역이 아닌 '제목 줄 + 본문 줄' 문단이다. (화면은 [이름표] 구역의 글을 작고 흐리게 표시함)
+        정상 답변에서는 본문 바로 다음에, 대체 답변에서는 앞뒤를 빈 줄로 나눠 예보·공식 안내와 섞이지 않는다"""
+        note = "물가 안전 안내\n" + tod.od.WATERSIDE_NOTE
+        safe = WATER_SAFE[0]
+        blocks = self.ask_once(RIVER_Q, outing(purpose="하천"), safe)["answer"].split("\n\n")
+        self.assertEqual(blocks[:2], [safe, note])
+        self.assertTrue(blocks[2].startswith("[확인한 예보]"), blocks[2])
+        rain = tod.FakeWeather(base={"precipitation_mm": 2.0, "precipitation_probability_pct": 80})
+        for name, fakes, before, after in (
+                ("예보만", {}, "확인한 예보를 그대로 알려 드릴게요.", None), ("비 예보", {"weather": rain}, "확인한 예보를 그대로", "[공식 안전 안내]"),
+                ("예보 실패", {"weather": tod.FakeWeather(fail="network_error")}, "죄송해요, 지금은 날씨 예보를", None)):
+            with self.subTest(name):
+                text = self.ask_once(RIVER_Q, outing(purpose="하천"), WATER_PERMITS[0], **fakes)["answer"]
+                blocks = text.split("\n\n")
+                self.assertEqual((text, blocks[1]), (text.strip(), note))
+                self.assertTrue(blocks[0].startswith(before), blocks[0])
+                self.assertEqual(len(blocks), 3 if after else 2)
+                if after:
+                    self.assertTrue(blocks[2].startswith(after), blocks[2])
 
     def test_F0105_follow_up_turns_keep_the_waterside(self):
         """F01-05 지역을 되물은 다음 턴과 '그럼 오후 5시는?'에서도 이어진다. 되묻는 질문에는 안내를 붙이지 않고, 새 외출이면 끝난다"""
