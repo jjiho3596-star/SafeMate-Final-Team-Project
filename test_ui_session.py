@@ -354,6 +354,47 @@ class K_Race(SessionCase):
         self.assertEqual(late["status"]["text"], us.TEXT["session_missing"])
 
 
+    def test_K11_refresh_many_times_does_not_block(self):
+        """K-11 새로고침을 반복해도(이전 화면은 닫힘) 새 화면이 열리고, 열려 있는 화면은 지우지 않는다"""
+        reg = self.registry()
+        first_open = reg.open_session()["session_id"]                # 계속 열려 있는 다른 창
+        for _ in range(us.MAX_SESSIONS * 2):
+            vm = reg.open_session()
+            self.assertEqual(len(vm["session_id"]), 32, vm["status"]["text"])
+            reg.close_session(vm["session_id"])
+        self.assertIsNotNone(reg.get(first_open))
+        self.assertLessEqual(len(reg.sessions), us.MAX_SESSIONS)
+
+    def test_K12_limit_still_applies_to_open_screens(self):
+        """K-12 닫히지 않은 화면이 상한만큼 있으면 새 화면을 거절하고, 닫혔어도 처리 중·읽는 중이면 지우지 않는다"""
+        reg = self.registry()
+        sids = [reg.open_session()["session_id"] for _ in range(us.MAX_SESSIONS)]
+        self.assertEqual(reg.open_session()["session_id"], "")
+        for sid in sids[:2]:
+            reg.close_session(sid)
+        busy, reading = reg.get(sids[0]), reg.get(sids[1])
+        busy.lock.acquire()
+        reading.readers = 1
+        self.assertEqual(reg.open_session()["session_id"], "")
+        busy.lock.release()
+        reading.readers = 0
+        self.assertEqual(len(reg.open_session()["session_id"]), 32)
+        self.assertIsNone(reg.get(sids[0]))                          # 먼저 닫힌 화면부터 정리
+        self.assertIsNotNone(reg.get(sids[1]))
+
+    def test_K13_used_again_after_disconnect_is_kept(self):
+        """K-13 잠깐 끊겨 닫힘으로 알려진 화면을 다시 쓰면 닫힘 표시를 없애고 정리하지 않는다(패널 조회도 사용으로 본다)"""
+        for use in ("send", "panel", "view"):
+            with self.subTest(use=use):
+                reg = self.registry(a_results=[tg.a_result(1)])
+                vm = reg.open_session()
+                sid = vm["session_id"]
+                reg.close_session(sid)
+                {"send": lambda: reg.send(sid, vm["token"], "날씨"), "panel": lambda: reg.panel(sid, "records"),
+                 "view": lambda: reg.session_view(sid)}[use]()
+                self.assertIsNone(reg.get(sid).closed_at)
+
+
 # %% V층: 처리 중 표시·결과 확인·패널 순번
 # 핵심 요약: 승인 처리를 원하는 시점에 멈춰 두고, 처리 중에 읽은 화면·패널이 완료된 것처럼 보이지 않는지 확인한다.
 class HeldExecutor:

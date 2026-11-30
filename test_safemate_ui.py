@@ -517,6 +517,27 @@ class O_Outcome(FakeBackendCase):
         self.assertEqual(controller.panel(sid, "records")["items"], ["새"])
 
 
+class O_Close(FakeBackendCase):
+    def test_O14_close_notice_keeps_unconfirmed_lock(self):
+        """O-14 연결이 잠깐 끊겨 '닫힘'을 알린 뒤에도 결과 미확인 잠금은 남아 새 변경을 보내지 않는다"""
+        _, controller, sid, vm = self.opened("slow", 0.3)
+        controller.press(sid, vm["token"], "card-1", "approve")
+        controller.close_session(sid)
+        out = controller.press(sid, vm["token"], "card-1", "approve")
+        self.assertIn("결과 미확인", all_text(out))
+        self.assertEqual(self.sent.count("press"), 1)
+
+    def test_O15_closed_screens_are_not_kept_forever(self):
+        """O-15 닫힌 화면의 기억은 상한까지만 남긴다(새로고침을 반복해도 계속 쌓이지 않음)"""
+        _, controller, sid, vm = self.opened("ok")
+        for i in range(100):
+            other = f"{i:032x}"
+            controller._remember({**vm, "session_id": other})
+            controller.close_session(other)
+        self.assertLessEqual(len(controller.screens), 33)
+        self.assertIn(sid, controller.screens)                      # 닫히지 않은 화면은 남긴다
+
+
 # %% Q층: 패널 경쟁 (실제 Gradio 서버의 큐를 거친다)
 # 핵심 요약: 시험용 브라우저가 실제 화면과 같은 규칙으로 이벤트를 보내고(once·always_last·multiple, 이어지는 이벤트 포함)
 #            응답을 도착한 순서대로 반영한다. 마지막에 남은 패널이 마지막 동작·최신 데이터와 같아야 한다.
@@ -645,6 +666,10 @@ class SlowPanelController(ui_preview.PreviewController):
         self.delay: dict[Any, float] = {}
         self.press_delay = 0.0
         self.checked: dict[str, Any] = {}              # '처리 결과 확인' 응답에 덧붙일 값
+        self.closed: list[str] = []                    # 닫힘을 알린 세션 (close_session 기록)
+
+    def close_session(self, session):
+        self.closed.append(session)
 
     def vm(self):
         return {"session_id": "s" * 32, "token": f"{self.rev:032x}", "rev": self.rev, "generation": self.generation,
@@ -810,6 +835,19 @@ class Q_PanelRace(unittest.TestCase):
         self.page.fire("sm-nav-new", "click")
         self.finish()
         self.assertTrue(self.page.panel_open)
+
+    def test_Q10_closing_the_page_closes_the_session_soon(self):
+        """Q-10 화면 연결(heartbeat)이 끊기면 1시간 뒤가 아니라 바로 그 화면의 세션만 닫힘을 알린다"""
+        closed = self.controller.closed
+        with httpx.stream("GET", f"{self.page.api}/heartbeat/{self.page.hash}", timeout=10) as stream:
+            lines = stream.iter_lines()                              # 변수로 잡아 두어야 연결이 유지된다
+            next(lines)
+            time.sleep(0.5)
+            self.assertEqual(closed, [])                             # 이어져 있는 동안은 닫힘이 아니다
+        end = time.monotonic() + 5
+        while not closed and time.monotonic() < end:
+            time.sleep(0.1)
+        self.assertEqual(closed, ["s" * 32])
 
     def test_Q07_check_is_not_blocked_by_other_change(self):
         """Q-07 다른 화면의 긴 변경 작업이 '처리 결과 확인'을 막지 않는다"""
