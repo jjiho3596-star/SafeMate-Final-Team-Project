@@ -160,17 +160,19 @@ def _ollama_options() -> dict:
 
 
 # 모델 출력 형식 (Ollama 구조화 출력). A처럼 null을 쓰지 않고, 모르는 수량은 0으로 받아 Python이 None으로 바꾼다.
+# (8단계 실측) 목록 길이를 정하지 않으면 모델이 같은 물품을 생성 한도까지 반복해 답이 잘렸다. 명세의 물품 한도(20개)로 제한한다.
+_MAX_ITEMS = 20
 _INTENTS = ("living_support", "request_caregiver_help", "withdraw", "out_of_scope")
 LIVING_SCHEMA = {
     "type": "object",
     "properties": {
         "intent": {"type": "string", "enum": list(_INTENTS)},
         "category": {"type": "string", "enum": sorted(_ALLOWED_CATEGORIES)},
-        "items": {"type": "array", "items": {
+        "items": {"type": "array", "maxItems": _MAX_ITEMS, "items": {
             "type": "object",
             "properties": {"name": {"type": "string"}, "quantity": {"type": "integer"}, "unit": {"type": "string"}},
             "required": ["name", "quantity", "unit"], "additionalProperties": False}},
-        "remove_items": {"type": "array", "items": {"type": "string"}},
+        "remove_items": {"type": "array", "maxItems": _MAX_ITEMS, "items": {"type": "string"}},
         "urgency": {"type": "string", "enum": sorted(_ALLOWED_URGENCY)},
         "answer": {"type": "string"},
     },
@@ -212,6 +214,9 @@ def _ollama_chat(system_prompt: str, user_prompt: str) -> str:
         raise _OllamaInvalidResponseError("ollama_response_not_json") from exc
     if not isinstance(payload, dict):
         raise _OllamaInvalidResponseError("ollama_response_not_object")
+    # (8단계 실측) HTTP 200이어도 길이 제한으로 잘린 답은 쓰지 않는다. JSON이 완전해 보여도 끝까지 생성한 답이 아니다. (A와 같은 기준)
+    if payload.get("done_reason") == "length":
+        raise _OllamaInvalidResponseError("ollama_output_truncated")
     response_message = payload.get("message")
     if not isinstance(response_message, dict):
         raise _OllamaInvalidResponseError("ollama_message_not_object")
@@ -508,7 +513,9 @@ def _parse_model_output(raw: str) -> dict:
 # 근거가 없거나 다르면 수량을 비워(None) 다시 묻는다. "1개"처럼 임의로 채우지 않는다. (명세 2.4 payload.message 규칙)
 _NATIVE_NUMBERS = {"하나": 1, "한": 1, "둘": 2, "두": 2, "셋": 3, "세": 3, "석": 3, "넷": 4, "네": 4, "넉": 4,
                    "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9}
-_COUNTERS = ("개입|개|병|팩|봉지|봉|판|통|박스|상자|묶음|단|포기|마리|캔|줄|롤|장|권|켤레|벌|세트|인분|알|모|근|"
+# (8단계 실측) '쌀 1포대'가 카드에 '쌀 1'로 나와 포대·자루·다발·송이를 추가했다.
+# 한 글자 단위(포·갑·컵·매)는 '한 매장'처럼 다른 낱말을 수량으로 읽을 수 있어 추가하지 않는다.
+_COUNTERS = ("포대|자루|다발|송이|개입|개|병|팩|봉지|봉|판|통|박스|상자|묶음|단|포기|마리|캔|줄|롤|장|권|켤레|벌|세트|인분|알|모|근|"
              "킬로그램|킬로|kg|그램|g|리터|L|ml")
 _NUMBER_WORD = r"(?:(?:열|스물|스무)?(?:하나|다섯|여섯|일곱|여덟|아홉|둘|셋|넷|한|두|세|석|네|넉)|열|스물|스무)"
 # 숫자는 단위가 없어도, 고유어 수사는 단위가 붙거나 홀로 쓰인 형태(하나·둘·셋…)일 때만 수량으로 본다.
@@ -982,6 +989,7 @@ def run_living_support(
 
     # 7. (6단계) 철회·화제 전환: 이번 발화에 물품 이름이나 수량이 있으면 요청 보충으로 본다.
     supplies = bool(items) or bool(_quantities(user_message)) or any(name in user_message for name in pending_names)
+    model_intent = intent
     if intent == "withdraw" and not supplies:
         return _simple_ok(WITHDRAWN_ANSWER if asking else "알겠어요. 다른 도움이 필요하시면 말씀해 주세요.",
                           state, region, "withdrawn", trace, 1)
@@ -996,6 +1004,14 @@ def run_living_support(
         # (2차 실측 D5) '식료품 지원 받을 데 있어?'처럼 제도를 묻는 말은 도움 요청으로 바꾸지 않는다.
         # (6단계 실측 D2) '우유가 필요해'처럼 사용자가 직접 말한 물품과 필요·구매 표현이 있으면 도움 요청으로 보고 수량을 묻는다.
         intent = "request_caregiver_help"
+    # (8단계 실측) 물품을 말하지 않은 도움 요청에 모델이 '과일', '주스'처럼 이름만 채운 물품(수량 0)을 냈다.
+    # 모든 물품이 말하지 않은 것이고 수량도 없으며, 진행 중인 물품과 사용자가 말한 수량도 없을 때만 빈 목록으로 본다.
+    # 이때는 항상 아래에서 물품을 다시 묻고 카드를 만들지 않는다. 하나라도 다르면 말한 물품이 빠진 카드를 막기 위해 기존처럼 오류로 끝낸다.
+    if (model_intent == "request_caregiver_help" and intent == model_intent and items and len(ungrounded) == len(items)
+            and all(item["quantity"] is None for item in items)
+            and not state["pending_items"] and not _quantities(user_message)):
+        trace.append({"tool": "item_check", "status": "unspoken_items_ignored", "count": len(items)})
+        items, ungrounded = [], []
     if intent == "request_caregiver_help" and ungrounded:
         # 팀원 원본 규칙 유지: 사용자가 말하지 않은 물품으로는 도움 요청을 만들지 않는다.
         return _error_result("llm_invalid_output", "understanding", "model_item_not_in_user_request", previous_state,
