@@ -98,7 +98,12 @@ class WebPage:
         from app import BLOCKED_PATHS
         self.ui, self.blocked = ui, BLOCKED_PATHS
         self.controller = ui_client.BackendController(client)
-        self.demo = ui.build_ui(self.controller)
+        self.on_stop: Callable[[], None] | None = None      # Engine이 연결하는 종료 요청 (화면의 '프로그램 종료')
+        self.demo = ui.build_ui(self.controller, on_stop=self._stop)
+
+    def _stop(self) -> None:
+        if self.on_stop:
+            self.on_stop()
 
     def start(self, port: int) -> None:
         self.ui.launch(self.demo, port=port, blocked=self.blocked, block=False)
@@ -217,10 +222,12 @@ class Engine:
             self.inbox.put(action)
 
     def request_stop(self) -> None:
-        """종료 요청. 준비나 복구 중이면 오래 걸리는 작업을 중단시키고, 정리는 작업 스레드가 순서대로 한다."""
-        if self.cancel.is_set():
-            return
-        self.cancel.set()
+        """종료 요청. 준비나 복구 중이면 오래 걸리는 작업을 중단시키고, 정리는 작업 스레드가 순서대로 한다.
+        상태 창과 웹 화면에서 동시에 눌러도 한 번만 처리한다."""
+        with self.lock:
+            if self.cancel.is_set():
+                return
+            self.cancel.set()
         self.inbox.put(STOP)
         self._show(phase="stopping", message="SafeMate를 종료하고 있어요. 저장 중이면 끝날 때까지 기다려요(최대 120초).",
                    hint="", code="", actions=())
@@ -490,6 +497,7 @@ class Engine:
         for port in [port for port in UI_PORTS if port not in used] + [rt.free_port()]:
             self._check_cancel()
             self.page = self.parts.make_page(self.client)
+            self.page.on_stop = self.request_stop      # 웹 화면의 종료도 상태 창과 같은 순서로 정리한다
             try:
                 self.page.start(port)
             except OSError:                    # 확인한 뒤 다른 프로그램이 먼저 쓴 경우: 다음 포트로
@@ -804,14 +812,33 @@ class Window:
                     tk.Button(self.buttons, text=ACTION_TEXT[action], font=("맑은 고딕", 11), padx=12, pady=6,
                               command=lambda chosen=action: self.engine.post(chosen)).grid(row=row // 2, column=row % 2, padx=4, pady=4,
                                                                                           sticky="w")
+            before = self.shown.phase if self.shown else None
             self.shown = state
+            # 웹 화면에서 종료하면 이 창이 브라우저에 가려져 있을 수 있다. 종료를 시작할 때와 알릴 문제가 있을 때 한 번씩 앞으로 보인다.
+            if state.phase != before and (state.phase == "stopping" or state.phase == "stopped" and self.must_read(state)):
+                self.bring_to_front()
         if state.phase == "stopped" and not self.closing:
             self.closing = True
             # 정상 종료면 창을 바로 닫고, 알려야 할 문제가 있으면 읽을 수 있게 창을 남긴다.
-            if not state.code and "결과 미확인" not in state.message:
+            if not self.must_read(state):
                 self.root.after(600, self.root.destroy)
                 return
         self.root.after(200, self.draw)
+
+    @staticmethod
+    def must_read(state: State) -> bool:
+        """종료한 뒤에도 사용자가 읽어야 하는 안내가 있는지 (남은 프로그램, 오류, 결과 미확인)"""
+        return bool(state.code) or "결과 미확인" in state.message
+
+    def bring_to_front(self) -> None:
+        """창을 잠깐 맨 위에 두었다가 되돌린다. 항상 위에 고정하지 않으며, 실패해도 종료는 계속한다."""
+        import tkinter as tk
+        with contextlib.suppress(tk.TclError):
+            if self.root.state() == "iconic":
+                self.root.deiconify()
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+            self.root.after(500, lambda: self.root.attributes("-topmost", False))
 
     def close_clicked(self) -> None:
         """창의 닫기(X): 실행 중이면 확인한 뒤 [종료]와 같은 순서로 정리한다."""

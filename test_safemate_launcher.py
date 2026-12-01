@@ -14,9 +14,11 @@
 # %% 공통 라이브러리와 가짜 부품
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ import textwrap
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -731,6 +734,60 @@ class C_Cleanup(EngineCase):
                 self.assertEqual(len(self.servers), 1)
                 self.assertEqual((self.stop(engine).code, self.codes), ("SM-60", [1]))
 
+    def test_C05_web_stop_uses_the_same_order(self):
+        """C-05 웹 화면의 종료도 상태 창과 같은 순서로 정리하고, 처리 중인 작업이 끝날 때까지 전용 서버를 중단하지 않는다"""
+        engine, server, client = self.running()
+        seen = []
+        client.close = lambda wait: (self.note(f"client.close({wait:g})"), time.sleep(0.8), seen.append((server.aborted.is_set(), server.alive)))
+        engine.page.on_stop()
+        self.worker.join(10)
+        self.assertEqual((seen, self.calls), ([(False, True)], ["page.close", "client.close(120)", "server.stop"]))
+        self.assertEqual((engine.snapshot().phase, self.codes), ("stopped", [0]))
+
+    def test_C06_simultaneous_stops_are_handled_once(self):
+        """C-06 웹 화면과 상태 창에서 동시에 종료해도 종료 처리와 정리는 한 번만 한다"""
+        class SlowEvent(threading.Event):
+            def is_set(self):
+                value = super().is_set()
+                time.sleep(0.05)            # 확인과 설정 사이에 다른 스레드가 끼어들 틈을 넓힌다
+                return value
+        engine = sl.Engine(self.parts(), Path(self.temp.name) / "instance.json")
+        engine.cancel, engine._interrupt = SlowEvent(), mock.Mock()
+        barrier = threading.Barrier(6)
+        threads = [threading.Thread(target=lambda: (barrier.wait(5), engine.request_stop())) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertTrue(self.until(lambda: engine._interrupt.called))
+        self.assertEqual((engine.inbox.qsize(), engine._interrupt.call_count), (1, 1))
+        engine, _, _ = self.running()
+        for stop in (engine.page.on_stop, engine.request_stop, engine.page.on_stop):
+            threading.Thread(target=stop).start()
+        self.worker.join(10)
+        self.assertEqual(self.calls, ["page.close", "client.close(120)", "server.stop"])
+
+    def test_C07_web_stop_works_while_blocked_or_recovering(self):
+        """C-07 새 질문을 막은 상태나 복구 중에도 웹 화면에서 종료할 수 있고, 강제 종료했으면 결과 미확인 안내를 남긴다"""
+        for held in (False, True):
+            with self.subTest(recovering=held):
+                self.held, self.recover_results, self.opened = {"recover": held}, [BAD], []
+                self.entered.clear()
+                engine, _, client = self.running()
+                client.gpu_lock_state = "cpu"
+                client.gpu_locked.set()
+                if held:
+                    self.assertTrue(self.entered.wait(5))
+                else:
+                    self.phase(engine, "blocked")
+                client.forced = True
+                engine.page.on_stop()
+                self.worker.join(10)
+                state = engine.snapshot()
+                self.assertEqual((state.phase, self.calls[-3:]), ("stopped", ["page.close", "client.close(120)", "server.stop"]))
+                self.assertIn("결과 미확인", state.message)
+                self.assertTrue(sl.Window.must_read(state))
+
     def test_C04_unexpected_error_while_running(self):
         """C-04 사용 중 예상하지 못한 오류가 나도 모두 정리하고, 마지막 화면에 오류를 남긴다"""
         engine, server, client = self.running()
@@ -902,6 +959,30 @@ class T_Window(unittest.TestCase):
             window.close_clicked()
             self.assertFalse(self.alive(root))
 
+    def test_T07_window_comes_to_front_only_when_needed(self):
+        """T-07 종료를 시작할 때와 알릴 문제가 있을 때만 한 번씩 창을 앞으로 보이고, 항상 위에 고정하지 않는다"""
+        window, root = self.window(sl.State(phase="running", actions=(sl.OPEN, sl.STOP)))
+        with mock.patch.object(window, "bring_to_front") as front:
+            self.pump(root, 0.4)
+            self.assertEqual(front.call_count, 0)
+            window.engine.state = sl.State(phase="stopping", message="종료 중", actions=())
+            self.pump(root, 0.6)
+            window.engine.state = sl.State(phase="stopping", message="종료 중", hint="기다려요", actions=())
+            self.pump(root, 0.4)
+            self.assertEqual(front.call_count, 1)
+            window.engine.state = sl.State(phase="stopped", message="종료했어요. (결과 미확인)", actions=())
+            self.pump(root, 0.6)
+            self.assertEqual((front.call_count, self.alive(root)), (2, True))
+        window.bring_to_front()
+        self.assertTrue(root.attributes("-topmost"))
+        self.pump(root, 1.0)
+        self.assertFalse(root.attributes("-topmost"))
+        window, root = self.window(sl.State(phase="running", actions=(sl.OPEN, sl.STOP)))
+        with mock.patch.object(window, "bring_to_front") as front:
+            window.engine.state = sl.State(phase="stopped", message="SafeMate를 종료했어요.", actions=())
+            self.pump(root, 0.5)
+            self.assertEqual(front.call_count, 0)
+
     def test_T03_every_action_and_status_has_text(self):
         """T-03 모든 버튼과 GPU 상태에 서로 다른 한국어 문구가 있다"""
         actions = {sl.RETRY, sl.CPU, sl.CPU_YES, sl.CPU_NO, sl.CONTINUE, sl.OPEN, sl.STOP}
@@ -936,7 +1017,10 @@ class T_Window(unittest.TestCase):
         engine.request_stop.side_effect = stopped.set
         engine.run.side_effect = lambda: stopped.wait(5) and 0
         lock = mock.Mock(first=True)
-        with mock.patch.object(rt, "SingleInstance", return_value=lock), mock.patch.object(sl, "Engine", return_value=engine), \
+        # main()은 잠금을 얻으면 남은 상태 파일을 지운다. 실행 중인 SafeMate의 파일을 건드리지 않게 임시 경로를 쓴다.
+        with tempfile.TemporaryDirectory(prefix="SafeMate 시험 ") as name, \
+                mock.patch.object(sl, "INSTANCE_PATH", Path(name) / "instance.json"), \
+                mock.patch.object(rt, "SingleInstance", return_value=lock), mock.patch.object(sl, "Engine", return_value=engine), \
                 mock.patch.object(sl, "Window", side_effect=RuntimeError("창 오류")), mock.patch.dict(os.environ), \
                 self.assertRaises(RuntimeError):
             sl.main([])
@@ -1094,6 +1178,77 @@ class P_Process(tr.FakeCase):
         self.assertTrue(self.responds(other))
         rows = [json.loads(line) for line in (self.folder / "checks.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["cause"] for row in rows], ["시작", "임베딩", "새 질문 차단(not_loaded)", "전용 서버 종료"])
+
+    def web_stop_during_save(self, seconds: float):
+        """실제 화면에 HTTP로 종료를 요청한다. 가짜 백엔드는 저장에 seconds초 걸린다. (engine, 종료 코드, 확인 정보)를 돌려준다."""
+        slow = FAKE_BACKEND.replace('    note(req["op"])\n',
+                                    f'    note(req["op"])\n    if req["op"] == "press": time.sleep({seconds}); note("saved")\n')
+        self.assertNotEqual(slow, FAKE_BACKEND)
+        (self.folder / "fake_backend.py").write_text(slow, encoding="utf-8")
+        opened: list[str] = []
+        engine = sl.Engine(real_parts(self.folder, opened), self.folder / "instance.json")
+        codes: list[int] = []
+        worker = threading.Thread(target=lambda: codes.append(engine.run()), daemon=True)
+        worker.start()
+        self.addCleanup(lambda: (engine.request_stop(), worker.join(60)))
+        self.assertTrue(self.wait_for(lambda: opened or engine.snapshot().phase == "choice", 60), engine.snapshot())
+        url, server, client = engine.snapshot().url, engine.server, engine.client
+        identity = tr.identify(server.pids() | {client.proc.pid} | rt.descendants(client.proc.pid))
+        ports = {int(url.rsplit(":", 1)[1]), server.port}
+        demo = engine.page.demo
+        ids = {getattr(b, "elem_id", None): b._id for b in demo.blocks.values()}
+
+        def click(elem_id, data=(), origin=url):
+            number = next(d["id"] for d in demo.config["dependencies"]
+                          if d["backend_fn"] and [list(t) for t in d["targets"]] == [[ids[elem_id], "click"]])
+            request = urllib.request.Request(url + "/gradio_api/run/predict", method="POST",
+                                             headers={"Content-Type": "application/json", "Origin": origin},
+                                             data=json.dumps({"data": list(data), "fn_index": number, "session_hash": "tab-a"}).encode())
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as reply:
+                return json.dumps(json.load(reply)["data"], ensure_ascii=False)
+
+        def code():
+            return re.findall(r'"([0-9a-f]{32})"', click("sm-nav-stop"))[0]
+        # 1. 다른 사이트에서 보낸 요청과 취소로는 종료되지 않는다.
+        first = code()
+        self.assertIn("종료하지 않았어요", click("sm-stop-yes", [first], origin="http://evil.example"))
+        click("sm-stop-no")
+        self.assertIn("종료하지 않았어요", click("sm-stop-yes", [first]))
+        time.sleep(1.5)
+        self.assertEqual((engine.snapshot().phase, worker.is_alive()), ("running", True))
+        # 2. 저장을 시작한 뒤 종료하면, 안내를 먼저 받고 같은 순서로 정리한다.
+        client.submit("press", {})
+        self.assertTrue(self.wait_for(lambda: "press" in self.backend_notes()))
+        last = code()
+        self.assertIn("종료하고 있어요", click("sm-stop-yes", [last]))
+        with contextlib.suppress(OSError):           # 연속 클릭: 같은 안내를 받거나 이미 닫혀 연결되지 않는다
+            self.assertIn("종료하고 있어요", click("sm-stop-yes", [last]))
+        worker.join(60)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(tr.still_running(identity), [])
+        self.assertFalse(ports & {used for _, used, _ in rt.listeners()})
+        self.assertFalse(engine.instance_path.exists())
+        return engine, codes
+
+    def test_P04_web_stop_waits_for_saving(self):
+        """P-04 웹 화면에서 종료: 저장을 한 번만 마친 뒤 백엔드와 서버를 정리하고, 다른 서버는 그대로 둔다"""
+        _, other = self.foreign()
+        engine, codes = self.web_stop_during_save(3)
+        self.assertEqual(self.backend_notes()[-4:], ["press", "saved", "shutdown", "end"])
+        self.assertEqual(self.backend_notes().count("saved"), 1)
+        self.assertEqual((engine.snapshot().phase, engine.snapshot().code, codes, engine.forced), ("stopped", "", [0], False))
+        self.assertNotIn("결과 미확인", engine.snapshot().message)
+        self.assertTrue(self.responds(other))
+
+    def test_P05_web_stop_after_waiting_too_long_is_unconfirmed(self):
+        """P-05 기다리는 시간을 넘겨 강제 종료하면 성공으로 보이지 않고 결과 미확인으로 알린다. 남은 프로세스는 없고 다른 서버는 그대로다"""
+        _, other = self.foreign()
+        with mock.patch.object(ui_client, "SHUTDOWN_WAIT", 2.0), mock.patch.object(sys, "stderr", io.StringIO()):
+            engine, _ = self.web_stop_during_save(60)
+        self.assertEqual((engine.forced, self.backend_notes().count("saved")), (True, 0))
+        self.assertIn("결과 미확인", engine.snapshot().message)
+        self.assertTrue(sl.Window.must_read(engine.snapshot()))
+        self.assertTrue(self.responds(other))
 
     def test_P02_cancel_while_backend_is_starting(self):
         """P-02 백엔드가 준비되기 전에 종료해도 기다리지 않고, 백엔드와 자식·전용 서버가 남지 않는다"""

@@ -160,17 +160,19 @@ class FakeCase(unittest.TestCase):
         return sum(1 for item in self.requests() if item[0] == path)
 
     def foreign(self) -> tuple[subprocess.Popen, int]:
-        """SafeMate가 시작하지 않은 다른 서버 (이미 켜져 있는 Ollama 역할)"""
-        port = rt.free_port()
-        proc = subprocess.Popen([sys.executable, str(self.script), str(self.folder)], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=rt.hidden_window(),
-                                env=dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{port}"))
+        """SafeMate가 시작하지 않은 다른 서버 (이미 켜져 있는 Ollama 역할)
+        시험용 Job에서 시작하고 그 Job만 닫는다. 포트나 pid로 프로세스를 찾아 끝내지 않으므로, 같은 포트를 다시 쓰는
+        다른 프로그램을 끝낼 수 없다."""
+        port, job = rt.free_port(), rt.Job()
+        self.addCleanup(job.close)                 # 아래에서 시작하지 못해도 Job을 닫는다 (두 번 닫아도 된다)
+        proc = rt.start_in_job(job, [sys.executable, str(self.script), str(self.folder)], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{port}"))
 
         def stop():
-            for pid in {owner for _, used, owner in rt.listeners() if used == port}:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False)
-            proc.kill()
+            left = job.close()
             proc.wait(10)
+            self.assertEqual(left, set())
         self.addCleanup(stop)
         self.assertTrue(self.wait_for(lambda: self.responds(port)))
         return proc, port

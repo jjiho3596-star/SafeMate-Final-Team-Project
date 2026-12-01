@@ -432,3 +432,27 @@ html, body { margin: 0; background: var(--sm-bg); }
   #sm-main:has(#sm-refresh) #sm-composer { order: 2; }
   #sm-main:has(#sm-refresh) #sm-card-body { flex: 0 1 auto; min-height: 56px; max-height: 56px !important; }
 }
+
+/* %% (8단계) 프로그램 종료: 메뉴 맨 아래의 버튼과 화면 전체를 덮는 확인 화면. 기존 색·간격·버튼 크기를 그대로 쓴다. */
+#sm-nav-stop { margin-top: auto; border-top: 1px solid var(--sm-border-decor) !important; border-radius: 0 !important;
+  --sm-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'><path d='M12 4v8M7.1 7a7 7 0 1 0 9.8 0'/></svg>"); }
+#sm-stop-box { position: fixed !important; inset: 0; z-index: 1000; display: flex !important; align-items: center; justify-content: center;
+  padding: var(--sm-space-4); margin: 0 !important; max-width: none !important; width: 100vw; overflow-y: auto; background: rgba(38, 36, 32, 0.45); }
+#sm-stop-dialog { display: flex !important; flex-direction: column; flex: 0 1 auto !important; flex-wrap: nowrap !important; width: 100%; max-width: 560px;
+  max-height: 100%; overflow: hidden; gap: var(--sm-space-4);
+  padding: var(--sm-space-5); margin: auto; background: var(--sm-bg-surface); border: 1px solid var(--sm-border-strong); border-radius: var(--sm-radius); }
+/* 창이 낮으면 안내만 스크롤하고, 두 버튼은 항상 모두 보이게 한다. */
+#sm-stop-text { flex: 0 1 auto !important; min-height: 0 !important; overflow-y: auto !important; }
+#sm-stop-text h2 { margin: 0 0 var(--sm-space-3); font-size: calc(20px * var(--sm-scale)); font-weight: 600; color: var(--sm-text); }
+#sm-stop-text ul { margin: 0; padding-left: 1.2em; list-style: disc; }
+#sm-stop-text li { margin: 0 0 var(--sm-space-2); font-size: calc(17px * var(--sm-scale)); line-height: 1.6; color: var(--sm-text); word-break: keep-all; }
+#sm-stop-actions { flex: 0 0 auto !important; gap: var(--sm-space-2); flex-wrap: wrap; padding: 3px; }
+#sm-stop-actions button { flex: 1 1 180px !important; min-height: 48px; font-size: calc(16px * var(--sm-scale)) !important; }
+#sm-stop-box:focus, #sm-stop-box:focus-visible { outline: none !important; }
+@media (max-height: 599px) {
+  #sm-stop-box { padding: var(--sm-space-2); }
+  #sm-stop-dialog { padding: var(--sm-space-3); gap: var(--sm-space-2); }
+}
+@media (max-width: 899px) {
+  #sm-nav-stop { margin-top: 0; border-top: none !important; }
+}

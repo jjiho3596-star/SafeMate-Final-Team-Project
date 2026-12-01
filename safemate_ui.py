@@ -22,8 +22,12 @@
 # 핵심 요약: 화면에 쓰는 고정 문장·대표 질문·글씨 크기 선택지를 한곳에 모은다.
 from __future__ import annotations
 
+import hmac
 import html
 import re
+import secrets
+import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
@@ -431,11 +435,102 @@ def build_theme() -> gr.themes.Base:
     return theme.set(**values)
 
 
+# %% 6-1. (8단계) 프로그램 종료 확인
+# 핵심 요약: 화면은 실행기의 정상 종료를 요청만 한다. 프로세스를 직접 끝내지 않는다.
+# Gradio의 출처 검사는 다른 사이트가 응답을 읽는 것만 막고 함수 실행은 막지 않으므로, 여기서 주소와 일회용 확인값을 검사한다.
+# 백엔드가 멈춰도 종료할 수 있어야 해서 백엔드의 세션 토큰이 아니라 화면 프로세스의 확인값을 쓴다.
+STOP_CODE_SECONDS = 120.0    # 확인값을 쓸 수 있는 시간
+STOP_DELAY = 1.0             # 종료 안내가 브라우저에 전달된 뒤 화면 서버를 닫도록 기다리는 시간
+STOP_ASK = ('<h2 id="sm-stop-title">SafeMate를 종료할까요?</h2>'
+            '<ul><li>열려 있는 <b>모든 SafeMate 탭</b>에서 사용할 수 없게 돼요.</li>'
+            '<li>지금 대화는 다시 볼 수 없어요. 승인하지 않은 카드는 저장되지 않아요. 이미 저장한 기록 파일은 지우지 않아요.</li>'
+            '<li>처리 중인 작업이 있으면 최대 120초까지 기다려요. 그래도 끝나지 않으면 저장됐는지 확인하지 못할 수 있어요.</li></ul>')
+# 화면 서버가 먼저 닫혀 결과를 알 수 없으므로 '종료했어요'라고 쓰지 않는다. 결과는 상태 창이 알린다.
+STOP_STARTED = ('<h2 id="sm-stop-title">SafeMate를 종료하고 있어요</h2>'
+                '<ul><li>처리 중인 작업이 있으면 최대 120초까지 기다려요. <b>이 탭은 닫아도 돼요.</b></li>'
+                '<li>문제가 있으면 SafeMate 상태 창에 안내가 남아요. 그때는 안내를 읽은 뒤 창을 닫아 주세요.</li>'
+                '<li>다시 사용하려면 바탕화면의 SafeMate를 실행해 주세요.</li></ul>')
+STOP_REFUSED = ('<h2 id="sm-stop-title">SafeMate를 종료하지 않았어요</h2>'
+                '<ul><li>확인 시간이 지났거나 요청을 확인하지 못했어요. [계속 사용하기]를 누른 뒤 다시 시도해 주세요.</li>'
+                '<li>계속되면 SafeMate 상태 창의 [종료]를 눌러 주세요.</li></ul>')
+# 확인 화면이 열려 있는 동안 뒤쪽 화면을 쓸 수 없게 하고(inert), 실수로 종료하지 않게 [계속 사용하기]에 초점을 둔다.
+STOP_OPEN_JS = """() => {
+  const box = document.querySelector("#sm-stop-box"), app = document.querySelector("#sm-app");
+  if (!box) return [];
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "sm-stop-title");
+  if (app) app.inert = true;
+  const keep = document.querySelector("#sm-stop-no");
+  if (keep) keep.focus(); else { box.tabIndex = -1; box.focus(); }
+  return [];
+}"""
+STOP_CLOSE_JS = """() => {
+  const app = document.querySelector("#sm-app"), open = document.querySelector("#sm-nav-stop");
+  if (app) app.inert = false;
+  if (open) open.focus();
+  return [];
+}"""
+
+
+class StopGate:
+    """확인 화면을 연 탭에서 일회용 확인값으로 확인했을 때만 종료를 한 번 요청한다. 값은 이 프로세스의 메모리에만 둔다."""
+
+    def __init__(self, on_stop: Callable[[], None], port: Callable[[], int | None]):
+        self.on_stop, self.port = on_stop, port
+        self.codes: dict[str, tuple[str, float]] = {}      # 화면(session_hash) → (확인값, 만료 시각)
+        self.started = False
+        self.lock = threading.Lock()
+
+    def trusted(self, request: gr.Request) -> bool:
+        """이 화면의 실제 주소에서 보낸 요청인지. 헤더의 포트는 바꿀 수 있으므로 실제로 연 포트와 비교한다."""
+        port, host = self.port(), request.headers.get("host")
+        return bool(port) and host in (f"127.0.0.1:{port}", f"localhost:{port}") and \
+            request.headers.get("origin") == f"http://{host}"
+
+    def open(self, request: gr.Request) -> str | None:
+        """새 확인값. 주소를 확인하지 못했거나 이미 종료 중이면 None"""
+        page = request.session_hash
+        if not page or not self.trusted(request):
+            return None
+        with self.lock:
+            if self.started:
+                return None
+            now = time.monotonic()
+            self.codes = {key: value for key, value in self.codes.items() if value[1] > now}
+            code = secrets.token_hex(16)
+            self.codes[page] = (code, now + STOP_CODE_SECONDS)
+            return code
+
+    def cancel(self, page: str | None) -> None:
+        """취소하거나 화면을 닫으면 그 화면의 확인값을 버린다."""
+        with self.lock:
+            self.codes.pop(page or "", None)
+
+    def confirm(self, request: gr.Request, code: Any) -> bool:
+        """확인값은 맞든 틀리든 한 번만 쓴다. 맞으면 안내가 전달될 시간을 두고 종료를 요청한다."""
+        if not self.trusted(request) or not isinstance(code, str):
+            return False
+        with self.lock:
+            saved, until = self.codes.pop(request.session_hash or "", ("", 0.0))
+            if self.started or not saved or time.monotonic() >= until or \
+                    not hmac.compare_digest(saved.encode(), code.encode("utf-8", "replace")):
+                return False
+            self.started = True
+            self.codes.clear()
+        timer = threading.Timer(STOP_DELAY, self.on_stop)
+        timer.daemon = True
+        timer.start()
+        return True
+
+
 # %% 7. 화면 조립
 # 핵심 요약: 사이드바 | 대화 | 정보 패널. 이벤트는 컨트롤러 함수만 부르고, 결과 화면 모델을 render_all로 그린다.
 def build_ui(controller: Any, *, preview: bool = False,
-             preview_states: dict[str, dict[str, Any]] | None = None) -> gr.Blocks:
-    """controller: open_session·send·press·end_consultation·new_conversation·reset_demo·panel (7-5에서 close_session 등 추가)"""
+             preview_states: dict[str, dict[str, Any]] | None = None,
+             on_stop: Callable[[], None] | None = None) -> gr.Blocks:
+    """controller: open_session·send·press·end_consultation·new_conversation·reset_demo·panel (7-5에서 close_session 등 추가)
+    on_stop: (8단계) 실행기의 정상 종료 요청. 없으면(app.py 직접 실행·미리보기) '프로그램 종료' 버튼을 만들지 않는다."""
     with gr.Blocks(analytics_enabled=False, title="SafeMate", fill_height=True, fill_width=True) as demo:
         # 1. 판정·세션 값: 세션 id는 gr.State(문자열만), 토큰·카드 id는 클릭 시점 값이 전달되는 숨은 Textbox
         sid = gr.State("")
@@ -463,6 +558,8 @@ def build_ui(controller: Any, *, preview: bool = False,
                     state_pick = gr.Dropdown(list((preview_states or {}).keys()),
                                              value=next(iter(preview_states or {"": 0})), label="미리보기 화면 선택",
                                              elem_id="sm-preview-pick", interactive=True)
+                if on_stop:
+                    nav_stop = gr.Button("프로그램 종료", elem_id="sm-nav-stop", elem_classes=["sm-nav", "sm-stop"])
 
             # 3. 가운데 대화 영역: 상태줄 → (첫 화면 | 대화) → 근거 바로가기 → 승인 카드 → 입력창
             with gr.Column(elem_id="sm-main", scale=1, min_width=0):
@@ -514,6 +611,16 @@ def build_ui(controller: Any, *, preview: bool = False,
                         with gr.Row(visible=False, elem_id="sm-reset-confirm") as reset_confirm:
                             reset_yes = gr.Button("정말 초기화", variant="primary", elem_id="sm-reset-yes", size="sm")
                             reset_no = gr.Button("취소", elem_id="sm-reset-no", size="sm")
+
+        # 4-1. (8단계) 종료 확인 화면: 전체를 덮고, 확인값은 이 화면의 숨은 칸에만 넣는다.
+        if on_stop:
+            stop_code = gr.Textbox(visible=False, elem_id="sm-stop-code")
+            with gr.Column(elem_id="sm-stop-box", visible=False) as stop_box:
+                with gr.Column(elem_id="sm-stop-dialog"):
+                    stop_text = gr.HTML(STOP_ASK, elem_id="sm-stop-text")
+                    with gr.Row(elem_id="sm-stop-actions"):
+                        stop_no = gr.Button("계속 사용하기", variant="primary", elem_id="sm-stop-no")
+                        stop_yes = gr.Button("프로그램 종료", elem_id="sm-stop-yes")
 
         # 5. 그리기: 화면 모델 → 컴포넌트 갱신값
         all_out = [token, card_id, status_html, welcome, chat, messages_state, evidence_latest, end_btn, card_box,
@@ -596,7 +703,11 @@ def build_ui(controller: Any, *, preview: bool = False,
         close_session = getattr(controller, "close_session", None)
         page_sessions: dict[str, str] = {}      # Gradio 화면 식별값(session_hash) → 세션 id ("" = 여는 중)
 
+        stop_gate = StopGate(on_stop, lambda: getattr(demo, "server_port", None)) if on_stop else None
+
         def on_unload(request: gr.Request) -> None:
+            if stop_gate:
+                stop_gate.cancel(request.session_hash)
             session = page_sessions.pop(request.session_hash or "", "")
             if session and callable(close_session):
                 close_session(session)
@@ -678,6 +789,38 @@ def build_ui(controller: Any, *, preview: bool = False,
         then_sync(reset_yes.click(lambda s, t: {**render_all(controller.reset_demo(s, t)),
                                                 reset_confirm: gr.Row(visible=False)},
                                   [sid, token], [*all_out, reset_confirm], **change))
+
+        # 6-2. (8단계) 프로그램 종료: 긴 답변이나 가득 찬 대기열에 막히지 않게 대기열을 거치지 않는다.
+        #      처리 중·결과 미확인·실행 불가여도 종료할 수 있도록 render_all의 잠금 대상에 넣지 않는다.
+        if stop_gate:
+            gate = stop_gate
+            stop_lane = {**local, "trigger_mode": "once"}
+            stop_out = [stop_code, stop_text, stop_no, stop_yes]
+
+            def stop_view(text: str, code: str = "") -> dict:
+                asking, started = text == STOP_ASK, text == STOP_STARTED
+                return {stop_code: code, stop_text: text, stop_no: gr.Button(visible=not started),
+                        stop_yes: gr.Button(visible=asking)}
+
+            def ask_stop(request: gr.Request):
+                code = gate.open(request)
+                text = STOP_ASK if code else STOP_STARTED if gate.started else STOP_REFUSED
+                return {stop_box: gr.Column(visible=True), **stop_view(text, code or "")}
+
+            def keep_using(request: gr.Request):
+                gate.cancel(request.session_hash)
+                return {stop_box: gr.Column(visible=False), stop_code: ""}
+
+            def confirm_stop(code: str, request: gr.Request):
+                # 이미 종료 중이면(연속 클릭·다른 탭) 종료를 다시 요청하지 않고 같은 안내만 보여 준다.
+                return stop_view(STOP_STARTED if gate.confirm(request, code) or gate.started else STOP_REFUSED)
+
+            asked = nav_stop.click(ask_stop, None, [stop_box, *stop_out], **stop_lane)
+            asked.then(None, None, None, js=STOP_OPEN_JS, **local)
+            kept = stop_no.click(keep_using, None, [stop_box, stop_code], **stop_lane)
+            kept.then(None, None, None, js=STOP_CLOSE_JS, **local)
+            confirmed = stop_yes.click(confirm_stop, stop_code, stop_out, **stop_lane)
+            confirmed.then(None, None, None, js=STOP_OPEN_JS, **local)
 
         # 7. 디자인 미리보기: 고른 상태의 가짜 화면 모델을 그린다(백엔드 호출 없음)
         if preview and preview_states:
