@@ -66,6 +66,8 @@ class BackendClient:
         self.hide_window = hide_window
         self.gpu_lock_state: str | None = None       # 백엔드가 새 질문을 막은 이유
         self.gpu_locked = threading.Event()
+        self.cancelled = False                       # 준비가 끝나기 전에 실행기가 취소함
+        self.forced = False                          # 정상 종료를 기다리다 강제 종료함 (마지막 요청은 결과 미확인)
         self.proc: subprocess.Popen | None = None
         self.write_lock = threading.Lock()
         self.next_id = 0
@@ -105,6 +107,8 @@ class BackendClient:
         self.reader.start()
         if not self.ready.wait(wait):
             raise BackendGone("백엔드가 정해진 시간 안에 준비되지 않았어요. 터미널 메시지를 확인해 주세요.")
+        if self.cancelled:
+            raise BackendGone("백엔드 시작을 취소했어요.")
         if self.gone_reason:
             raise BackendGone(self.gone_reason)
         return self.ready_info
@@ -242,6 +246,20 @@ class BackendClient:
             raise BackendGone(self.gone_reason or "AI 백엔드 응답을 받지 못했어요.")
         return slot.response
 
+    def cancel_start(self) -> None:
+        """(8단계) 준비를 기다리는 start()를 바로 끝낸다. 아직 세션이 없으므로 처리 중인 요청도 없다. 정리는 close()가 한다."""
+        if not self.ready_info:
+            self.cancelled = True
+            self.ready.set()
+
+    def lock_gpu(self, timeout: float = READ_TIMEOUT) -> bool:
+        """(8단계) GPU를 다시 확인하기 전에 부른다. True면 새 질문이 막혔고, 처리 중인 질문도 없다.
+        False면 모델이 GPU에 있어 막지 않았다. 응답을 받지 못하면 예외가 나며, 이때는 다시 확인을 시작하지 않는다."""
+        result = self.call("gpu_lock", timeout=timeout).get("result")
+        if not isinstance(result, dict) or type(result.get("locked")) is not bool:
+            raise RuntimeError("GPU 차단 상태를 확인하지 못했어요.")
+        return result["locked"]
+
     def unlock_gpu(self, timeout: float = READ_TIMEOUT) -> bool:
         """(8단계) 실행기가 GPU 추론을 다시 확인한 뒤에만 부른다. 화면 컨트롤러에는 이 작업이 없어 브라우저에서 부를 수 없다."""
         self.gpu_locked.clear()           # 먼저 지워야 푼 뒤에 새로 온 차단 알림을 잃지 않는다
@@ -257,7 +275,7 @@ class BackendClient:
         return False
 
     # %% 1-4. 끝내기: shutdown → 처리 중 작업 대기 → 그래도 남으면 강제 종료
-    def close(self) -> None:
+    def close(self, wait: float = SHUTDOWN_WAIT) -> None:
         proc = self.proc
         if not proc or proc.poll() is not None:
             return
@@ -272,11 +290,12 @@ class BackendClient:
         except OSError:
             pass
         try:
-            proc.wait(SHUTDOWN_WAIT)
+            proc.wait(wait)
         except subprocess.TimeoutExpired:
             busy = f"(처리 중이던 요청 {self.busy_id})" if self.busy_id else ""
             print(f"[ui_client] 백엔드가 끝나지 않아 강제 종료합니다. 마지막 요청 결과는 확인되지 않았어요{busy}. "
                   "세션 폴더(.safemate/ui_sessions)에서 확인할 수 있어요.", file=sys.stderr)
+            self.forced = True
             proc.kill()
             proc.wait(10)
         finally:

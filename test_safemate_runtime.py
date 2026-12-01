@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -194,6 +195,23 @@ class FakeCase(unittest.TestCase):
 def running(pid: int) -> bool:
     out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, errors="replace", check=False)
     return str(pid) in out.stdout.split()
+
+
+def identify(pids) -> dict[int, int | None]:
+    """{pid: 시작 시각 값}. 끝난 pid를 다른 프로그램이 다시 쓴 경우를 구분하는 데 쓴다."""
+    return {int(pid): rt.process_started(int(pid)) for pid in pids}
+
+
+def still_running(identity: dict[int, int | None]) -> list[str]:
+    """아직 실행 중인 같은 프로세스의 'pid 이름'. 시작 시각을 읽지 못했던 프로세스는 pid만으로 엄격하게 확인한다."""
+    left = [pid for pid, started in identity.items()
+            if (running(pid) if started is None else rt.process_started(pid) == started)]
+    rows = []
+    for pid in left:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                             errors="replace", check=False).stdout.strip()
+        rows.append(f"{pid} {out.split(',')[0]}")
+    return rows
 
 
 # %% E층: 장치 선택·환경변수·설정 확인
@@ -542,6 +560,75 @@ class D_Dedicated(FakeCase):
         self.assertNotEqual(ask(base).returncode, 0)
         fixed = rt.backend_env(server, base, proxies={"http": dead, "https": dead}, bypassed=False)
         self.assertEqual(ask(fixed).stdout.split(), ["200", dead])
+
+
+    def test_D14_process_tree_includes_real_python(self):
+        """D-14 (8-2) 가상환경 python의 실제 자식까지 찾아 끝나기를 기다리기만 한다. 시작 시각으로 같은 프로세스인지 구분한다"""
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)"], creationflags=rt.hidden_window())
+        try:
+            if sys.executable != sys._base_executable:
+                self.assertTrue(self.wait_for(lambda: rt.descendants(proc.pid)))
+            # Windows가 conhost.exe를 조금 늦게 시작할 수 있으므로, 자식 목록이 0.5초 동안 그대로일 때 비교한다.
+            children, same_since = rt.descendants(proc.pid), time.monotonic()
+            while time.monotonic() - same_since < 0.5:
+                time.sleep(0.05)
+                now = rt.descendants(proc.pid)
+                if now != children:
+                    children, same_since = now, time.monotonic()
+            self.assertNotIn(proc.pid, children)
+            started = rt.process_started(proc.pid)
+            self.assertEqual(started, rt.process_started(proc.pid))
+            self.assertNotEqual(started, rt.process_started(os.getpid()))
+            self.assertEqual(rt.ProcessTree(proc.pid).wait(0), {proc.pid, *children})      # 기다리기만 하고 끝내지 않는다
+            self.assertIsNone(proc.poll())
+            self.assertEqual(rt.ProcessTree(proc.pid).wait(20), set())
+            self.assertFalse([pid for pid in {proc.pid, *children} if running(pid)])
+        finally:
+            proc.kill()
+            proc.wait(10)
+        self.assertIsNone(rt.process_started(proc.pid))
+        self.assertIsNone(rt.process_started(0xFFFFFFF0))
+
+    def test_D15_abort_from_another_thread(self):
+        """D-15 (8-2) 다른 스레드에서 취소하면 시작 대기가 바로 끝난다. 이미 정리한 서버를 취소해도 문제없고 다른 서버는 그대로다"""
+        _, other = self.foreign()
+        server = self.server()
+        server.command = [sys.executable, "-c", "import time; time.sleep(60)"]
+        stopping = threading.Event()
+
+        def cancel():
+            while not stopping.is_set():
+                server.abort()
+                time.sleep(0.05)
+        worker = threading.Thread(target=cancel)
+        worker.start()
+        begun = time.monotonic()
+        try:
+            with self.assertRaises(rt.RuntimeProblem):
+                server.start(wait=30)
+        finally:
+            stopping.set()
+            worker.join()
+        self.assertLess(time.monotonic() - begun, 15)
+        self.assertEqual((server.stop(), server.pids()), (set(), set()))
+        server.abort()
+        job = rt.Job()
+        job.close()
+        job.terminate()
+        self.assertEqual((job.close(), job.pids()), (set(), set()))
+        self.assertTrue(self.responds(other))
+
+    def test_D16_each_log_kind_is_pruned_separately(self):
+        """D-16 (8-2) 실행 로그는 종류별로 최근 5개만 남기고, 다른 종류의 로그는 지우지 않는다"""
+        logs = self.folder / "logs"
+        made = {kind: [rt.new_log(logs, kind) for _ in range(7)] for kind in ("ollama", "backend", "launcher")}
+        for path in sum(made.values(), []):
+            path.write_text("x", encoding="utf-8")
+        rt.prune_logs(logs, "backend", keep=made["backend"][0])
+        left = {kind: len(list(logs.glob(f"{kind}_*.log"))) for kind in made}
+        self.assertEqual((left["ollama"], left["launcher"]), (7, 7))
+        self.assertIn(left["backend"], (5, 6))
+        self.assertTrue(made["backend"][0].exists())
 
 
 # %% M층: 모델 확인 (다운로드 0건)

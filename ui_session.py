@@ -162,6 +162,10 @@ class GpuGuard:
                     self.on_lock(state)
         return self.reason is None
 
+    def lock_if_needed(self) -> dict[str, Any]:
+        """실행기가 다시 확인하기 전에 부른다. 변경 작업 줄에서 처리되므로, 응답이 왔다면 처리 중인 질문이 없다."""
+        return {"locked": not self.check(), "state": self.reason}
+
     def unlock(self) -> dict[str, Any]:
         """실행기가 GPU 추론을 다시 확인한 뒤에만 부른다. 풀기 직전에 적재 상태를 한 번 더 본다."""
         state = self.probe()

@@ -693,8 +693,9 @@ def build_ui(controller: Any, *, preview: bool = False,
 
 # %% 8. 실행
 # 핵심 요약: 127.0.0.1 전용, 공유 링크 없음, 파일 제공 경로 없음, 하단 API 링크 숨김.
-def launch(demo: gr.Blocks, *, port: int = 7860, blocked: Iterable[Path] = ()) -> None:
+def launch(demo: gr.Blocks, *, port: int = 7860, blocked: Iterable[Path] = (), block: bool = True) -> None:
+    # block=False(8단계 실행기): 서버를 시작한 뒤 기다리지 않고 돌아온다. 나머지 설정은 같다.
     # quiet: 터미널에 나오는 Gradio 기본 안내(공개 링크 만들기 권유)를 끈다. 주소는 app.py가 안내한다.
     demo.launch(server_name="127.0.0.1", server_port=port, share=False, ssr_mode=False, inbrowser=False, quiet=True,
                 footer_links=[], max_file_size="1mb", blocked_paths=[str(p) for p in blocked],
-                theme=build_theme(), css_paths=[CSS_PATH])
+                theme=build_theme(), css_paths=[CSS_PATH], prevent_thread_lock=not block)

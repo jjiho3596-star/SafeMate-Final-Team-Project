@@ -54,6 +54,7 @@ GENERATE_SECONDS = 5.0         # GPU 사용을 재는 생성 시간 (빠른 GPU�
 SAMPLES_NEEDED = 3
 BASELINE_NEEDED = 2
 KEEP_LOGS = 5
+INSTALLING_MARK = ".safemate_installing"     # 가상환경 안에 이 파일이 있으면 설치가 끝나지 않은 것이다
 KEEP_CHECKS = 200
 
 EMBEDDING_DEVICE = {"nvidia": "cuda", "intel_arc": "xpu", "cpu": "cpu"}
@@ -141,6 +142,13 @@ class _JobPids(ctypes.Structure):
     _fields_ = [("Assigned", ctypes.c_uint32), ("InList", ctypes.c_uint32), ("Ids", ctypes.c_size_t * 256)]
 
 
+class _ProcessEntry(ctypes.Structure):
+    _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_uint32), ("cntThreads", ctypes.c_uint32),
+                ("th32ParentProcessID", ctypes.c_uint32), ("pcPriClassBase", ctypes.c_int32),
+                ("dwFlags", ctypes.c_uint32), ("szExeFile", ctypes.c_wchar * 260)]
+
+
 class _ThreadEntry(ctypes.Structure):
     _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ThreadID", ctypes.c_uint32),
                 ("th32OwnerProcessID", ctypes.c_uint32), ("tpBasePri", ctypes.c_int32),
@@ -148,8 +156,8 @@ class _ThreadEntry(ctypes.Structure):
 
 
 JOB_LIMITS, JOB_PID_LIST, KILL_ON_CLOSE = 9, 3, 0x2000
-CREATE_SUSPENDED, SNAP_THREAD, THREAD_RESUME = 0x4, 0x4, 0x2
-SYNCHRONIZE, WAIT_ENDED = 0x100000, 0
+CREATE_SUSPENDED, SNAP_PROCESS, SNAP_THREAD, THREAD_RESUME = 0x4, 0x2, 0x4, 0x2
+SYNCHRONIZE, QUERY_LIMITED, WAIT_ENDED, ALREADY_EXISTS = 0x100000, 0x1000, 0, 183
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 AF_INET, AF_INET6, LISTENERS_WITH_PID = 2, 23, 3
 
@@ -169,6 +177,10 @@ def _win() -> tuple[Any, Any]:
             ("TerminateJobObject", flag, [handle, u32]),
             ("CloseHandle", flag, [handle]),
             ("CreateToolhelp32Snapshot", handle, [u32, u32]),
+            ("CreateMutexW", handle, [ptr, flag, ctypes.c_wchar_p]),
+            ("GetProcessTimes", flag, [handle, ptr, ptr, ptr, ptr]),
+            ("Process32FirstW", flag, [handle, ptr]),
+            ("Process32NextW", flag, [handle, ptr]),
             ("Thread32First", flag, [handle, ptr]),
             ("Thread32Next", flag, [handle, ptr]),
             ("OpenProcess", handle, [u32, flag, u32]),
@@ -194,6 +206,7 @@ class Job:
 
     def __init__(self) -> None:
         kernel, _ = _win()
+        self.lock = threading.Lock()       # 다른 스레드가 종료하는 동안 핸들이 닫히지 않게 한다
         self.handle: int | None = _check(kernel.CreateJobObjectW(None, None), "CreateJobObject")
         info = _ExtendedLimit()
         info.Basic.LimitFlags = KILL_ON_CLOSE
@@ -219,26 +232,44 @@ class Job:
                "QueryInformationJobObject")
         return set(data.Ids[:data.InList])
 
+    def terminate(self) -> None:
+        """이 Job의 프로세스에 종료만 요청한다. 기다리거나 핸들을 닫지 않으므로 다른 스레드에서 불러도 된다."""
+        kernel, _ = _win()
+        with self.lock:
+            if self.handle:
+                kernel.TerminateJobObject(self.handle, 1)
+
     def close(self, wait: float = STOP_WAIT) -> set[int]:
         """모두 끝내고, 제한 시간이 지나도 끝나지 않은 pid를 돌려준다(정상이면 빈 집합).
         종료 명령은 프로세스가 끝나기 전에 돌아오므로, 맨 위 프로세스만 보지 않고 자식까지 모두 끝나기를 기다린다."""
-        if not self.handle:
+        with self.lock:
+            job, self.handle = self.handle, None
+        if not job:
             return set()
         kernel, _ = _win()
-        job, self.handle, opened = self.handle, None, {}
+        opened: dict[int, int] = {}
         try:
             # 1. 종료하기 전에 핸들을 열어 둔다. 그래야 pid가 다른 프로그램에 다시 쓰여도 헷갈리지 않는다.
-            for pid in self._pids(job):
-                process = kernel.OpenProcess(SYNCHRONIZE, False, pid)
-                if process:
-                    opened[pid] = process
+            opened = _open_processes(self._pids(job))
             # 2. 이 Job의 프로세스만 종료한다. 기다리는 일 외에 다른 프로세스에는 아무것도 하지 않는다.
             kernel.TerminateJobObject(job, 1)
             return _wait_ended(opened, wait)
         finally:
-            for process in opened.values():
-                kernel.CloseHandle(process)
+            _close_handles(opened)
             kernel.CloseHandle(job)
+
+
+def _open_processes(pids: Iterable[int]) -> dict[int, int]:
+    """끝날 때까지 기다리는 데만 쓰는 {pid: 핸들}. 이미 끝난 프로세스는 빠진다."""
+    kernel, _ = _win()
+    found = {pid: kernel.OpenProcess(SYNCHRONIZE, False, pid) for pid in pids}
+    return {pid: process for pid, process in found.items() if process}
+
+
+def _close_handles(opened: Mapping[int, int]) -> None:
+    kernel, _ = _win()
+    for process in opened.values():
+        kernel.CloseHandle(process)
 
 
 def _wait_ended(opened: Mapping[int, int], wait: float) -> set[int]:
@@ -247,6 +278,81 @@ def _wait_ended(opened: Mapping[int, int], wait: float) -> set[int]:
     end = time.monotonic() + wait
     return {pid for pid, process in opened.items()
             if kernel.WaitForSingleObject(process, max(0, int((end - time.monotonic()) * 1000))) != WAIT_ENDED}
+
+
+class ProcessTree:
+    """프로세스와 그 자식이 모두 끝났는지 확인한다. 기다리기만 하고 종료하지 않는다.
+    가상환경의 python.exe는 실제 Python을 자식으로 실행하므로, 맨 위 프로세스만 보면 남은 프로세스를 놓칠 수 있다."""
+
+    def __init__(self, pid: int):
+        self.opened = _open_processes({pid, *descendants(pid)})
+
+    def wait(self, seconds: float = STOP_WAIT) -> set[int]:
+        """끝나지 않은 pid (정상이면 빈 집합). 한 번만 부른다."""
+        try:
+            return _wait_ended(self.opened, seconds)
+        finally:
+            _close_handles(self.opened)
+            self.opened = {}
+
+
+def descendants(pid: int) -> set[int]:
+    """pid의 자식·손자 프로세스 번호"""
+    kernel, _ = _win()
+    snapshot = kernel.CreateToolhelp32Snapshot(SNAP_PROCESS, 0)
+    if snapshot in (None, INVALID_HANDLE):
+        raise OSError(ctypes.get_last_error(), "CreateToolhelp32Snapshot 실패")
+    parents: dict[int, int] = {}
+    try:
+        entry = _ProcessEntry(dwSize=ctypes.sizeof(_ProcessEntry))
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    found: set[int] = set()
+    grew = True
+    while grew:
+        more_pids = {child for child, parent in parents.items() if parent in found | {pid} and child not in found | {pid, 0}}
+        grew = bool(more_pids)
+        found |= more_pids
+    return found
+
+
+def process_started(pid: int) -> int | None:
+    """실행 중인 프로세스가 시작된 시각 값. 끝났거나 확인할 수 없으면 None (pid가 다시 쓰인 경우를 구분하는 데 쓴다)"""
+    kernel, _ = _win()
+    process = kernel.OpenProcess(SYNCHRONIZE | QUERY_LIMITED, False, pid)
+    if not process:
+        return None
+    try:
+        times = (ctypes.c_uint64 * 4)()
+        size = ctypes.sizeof(ctypes.c_uint64)
+        pointers = [ctypes.byref(times, index * size) for index in range(4)]
+        if kernel.WaitForSingleObject(process, 0) == WAIT_ENDED or not kernel.GetProcessTimes(process, *pointers):
+            return None
+        return int(times[0])
+    finally:
+        kernel.CloseHandle(process)
+
+
+class SingleInstance:
+    """로그인한 사용자마다 하나만 실행하게 한다. 프로세스가 갑자기 끝나도 Windows가 잠금을 풀어 준다."""
+
+    def __init__(self, name: str = "Local\\SafeMate_Launcher"):
+        kernel, _ = _win()
+        ctypes.set_last_error(0)
+        self.handle: int | None = _check(kernel.CreateMutexW(None, False, name), "CreateMutex")
+        self.first = ctypes.get_last_error() != ALREADY_EXISTS
+        if not self.first:
+            self.release()
+
+    def release(self) -> None:
+        if self.handle:
+            kernel, _ = _win()
+            kernel.CloseHandle(self.handle)
+            self.handle = None
 
 
 def _resume(pid: int) -> int:
@@ -472,13 +578,12 @@ class DedicatedOllama:
         raise RuntimeProblem("SM-11", "AI 답변 서버를 시작하지 못했어요.", reason.get(problem, "서버가 바로 종료됐어요."))
 
     def _spawn(self) -> None:
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.log_path = self.log_dir / f"ollama_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}.log"
+        self.log_path = new_log(self.log_dir, "ollama")
         self.job = Job()
         with self.log_path.open("wb") as log:
             self.proc = start_in_job(self.job, self.command, env=ollama_env(self.profile, self.port or 0, self.models_dir),
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-        prune_logs(self.log_dir, keep=self.log_path)
+        prune_logs(self.log_dir, "ollama", keep=self.log_path)
 
     def _wait_ready(self, wait: float) -> str:
         """준비되면 빈 문자열. 문제가 있으면 exited · port · timeout"""
@@ -514,6 +619,12 @@ class DedicatedOllama:
             log.seek(start)
             return log.read().decode("utf-8", "replace")
 
+    def abort(self) -> None:
+        """시작하거나 모델을 올리는 중에 취소할 때 쓴다. 종료만 요청하며, 정리는 원래 스레드가 stop()으로 한다."""
+        job = self.job
+        if job:
+            job.terminate()
+
     def stop(self) -> set[int]:
         """직접 시작한 프로세스(Job 안의 프로세스)만 끝낸다. 끝나지 않은 pid를 돌려준다(정상이면 빈 집합)."""
         job, proc, self.job, self.proc = self.job, self.proc, None, None
@@ -524,9 +635,15 @@ class DedicatedOllama:
         return left
 
 
-def prune_logs(folder: Path, keep: Path | None = None) -> None:
-    """전용 서버 로그는 최근 5개만 남긴다. 다른 파일은 건드리지 않는다."""
-    logs = sorted(folder.glob("ollama_????????_??????_??????.log"), key=lambda path: path.name)
+def new_log(folder: Path, kind: str) -> Path:
+    """이번 실행의 로그 파일 경로 (kind: ollama · backend · launcher)"""
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{kind}_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}.log"
+
+
+def prune_logs(folder: Path, kind: str, keep: Path | None = None) -> None:
+    """같은 종류의 실행 로그는 최근 5개만 남긴다. 다른 파일은 건드리지 않는다."""
+    logs = sorted(folder.glob(f"{kind}_????????_??????_??????.log"), key=lambda path: path.name)
     for old in logs[:-KEEP_LOGS]:
         if old != keep:
             with contextlib.suppress(OSError):

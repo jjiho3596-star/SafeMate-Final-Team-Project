@@ -31,7 +31,7 @@ MAX_TEXT = 2000
 ALIVE_SECONDS = 5.0
 CHANGE_OPS = ("open_session", "send", "press", "end_consultation", "new_conversation", "reset_demo")
 READ_OPS = ("startup_status", "recheck_ollama", "session_view", "panel", "close_session")
-GUARD_OPS = ("gpu_unlock",)     # --require-gpu일 때만 받는다. 질문과 겹치지 않게 변경 줄에서 처리한다
+GUARD_OPS = ("gpu_lock", "gpu_unlock")     # --require-gpu일 때만 받는다. 질문과 겹치지 않게 변경 줄에서 처리한다
 HEX32 = set("0123456789abcdef")
 
 
@@ -137,6 +137,7 @@ class Backend:
                 "session_view": lambda a: self._session_view(a["session_id"]),
                 "panel": lambda a: r.panel(a["session_id"], a.get("kind"), a.get("day"), a.get("ref")),
                 "close_session": lambda a: r.close_session(a["session_id"]),
+                "gpu_lock": lambda a: self.guard.lock_if_needed(),
                 "gpu_unlock": lambda a: self.guard.unlock()}
 
     def _session_view(self, session_id: str) -> Any:

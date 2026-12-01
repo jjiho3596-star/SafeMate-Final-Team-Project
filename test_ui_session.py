@@ -893,6 +893,20 @@ class L_GuardProtocol(unittest.TestCase):
         self.assertEqual(self.ask(backend, 2, "gpu_unlock")["result"], {"unlocked": True, "state": FULL})
         self.assertEqual(threads[-1], "change")
 
+    def test_L13_lock_reply_means_no_question_is_running(self):
+        """L-13 (8-2) 차단 요청은 앞의 질문이 끝난 뒤에 처리된다. 모델이 GPU에 있으면 막지 않고, 이미 막혔으면 다시 확인하지 않는다"""
+        states = [FULL, "server_unreachable"]
+        guard = us.GpuGuard(lambda: states.pop(0))
+        backend = self.backend(guard)
+        backend.accept_line(json.dumps({"id": 1, "op": "send", "args": {"session_id": "a" * 32, "token": "b" * 32,
+                                                                        "text": "느린 질문"}}).encode())
+        self.assertEqual(self.ask(backend, 2, "gpu_lock")["result"], {"locked": False, "state": None})
+        self.assertEqual([m["id"] for m in self.sent if "id" in m], [1, 2])
+        for rid in (3, 4):
+            self.assertEqual(self.ask(backend, rid, "gpu_lock")["result"], {"locked": True, "state": "server_unreachable"})
+        self.assertEqual(states, [])
+        self.assertEqual(self.ask(self.backend(None), 5, "gpu_lock")["code"], "unknown_op")
+
     def test_L12_gpu_option_needs_explicit_gpu(self):
         """L-12 --require-gpu는 cuda·xpu를 직접 지정했을 때만 쓸 수 있다(auto는 CPU로 바뀔 수 있으므로 거부)"""
         for device in ("auto", "cpu"):

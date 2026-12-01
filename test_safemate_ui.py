@@ -12,6 +12,7 @@
 # %% 공통 라이브러리와 실행 옵션
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -313,6 +314,48 @@ class L_LauncherOptions(unittest.TestCase):
         with self.assertRaises(ui_client.BackendGone):           # 백엔드가 끝났으면 막힌 상태를 유지한다
             client.unlock_gpu()
         self.assertTrue(client.gpu_locked.is_set())
+
+    def test_L05_launch_waits_unless_told_not_to(self):
+        """L-05 (8-2) 화면은 기본값이면 기존처럼 기다리고, block=False일 때만 바로 돌아온다. 주소와 공유 설정은 항상 같다"""
+        calls = []
+        for options in ({}, {"block": True}, {"block": False}):
+            demo = mock.Mock()
+            ui.launch(demo, port=7999, **options)
+            calls.append(demo.launch.call_args.kwargs)
+        self.assertEqual([call.pop("prevent_thread_lock") for call in calls], [False, False, True])
+        for call in calls:
+            self.assertEqual((call["server_name"], call["share"], call["inbrowser"], call["server_port"]), ("127.0.0.1", False, False, 7999))
+            self.assertEqual(set(call), set(calls[0]))
+
+    def test_L06_start_can_be_cancelled(self):
+        """L-06 (8-2) 준비를 기다리는 중 취소하면 바로 끝난다. 이미 준비된 백엔드에는 적용되지 않는다"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
+            script = Path(name) / "slow.py"
+            script.write_text("import time; time.sleep(60)", encoding="utf-8")
+            client = ui_client.BackendClient(sys.executable, "xpu", hide_window=True)
+            threading.Timer(0.5, client.cancel_start).start()
+            begun = time.monotonic()
+            with mock.patch.object(ui_client, "BACKEND_SCRIPT", script), self.assertRaises(ui_client.BackendGone):
+                client.start(wait=30)
+            with mock.patch.object(sys, "stderr", io.StringIO()):
+                client.close(0)
+            self.assertLess(time.monotonic() - begun, 10)
+            self.assertEqual((client.forced, client.proc.poll() is not None), (True, True))
+        ready = ui_client.BackendClient(sys.executable)
+        ready.ready_info = {"type": "ready"}
+        ready.cancel_start()
+        self.assertEqual((ready.cancelled, ready.ready.is_set(), ready.forced), (False, False, False))
+
+    def test_L07_lock_needs_a_clear_answer(self):
+        """L-07 (8-2) 막혔는지 분명한 응답만 믿고, 거절되거나 값이 이상하면 예외로 알린다"""
+        client = ui_client.BackendClient(sys.executable)
+        for answer, wanted in (({"locked": True}, True), ({"locked": False}, False)):
+            with mock.patch.object(client, "call", return_value={"ok": True, "result": answer}) as call:
+                self.assertIs(client.lock_gpu(), wanted)
+            self.assertEqual(call.call_args.args[0], "gpu_lock")
+        for response in ({"ok": False, "code": "unknown_op"}, {"ok": True, "result": {"locked": "yes"}}, {"ok": True, "result": None}):
+            with mock.patch.object(client, "call", return_value=response), self.assertRaises(RuntimeError):
+                client.lock_gpu()
 
     def test_L04_browser_cannot_unlock(self):
         """L-04 화면 컨트롤러와 화면 코드에는 차단 해제 작업이 없다"""
