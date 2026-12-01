@@ -186,6 +186,66 @@ class B_ItemGrounding(BCase):
         # 검색어에는 context를 써도 된다.
         self.assertIn("우유 두 개 구매 도움", self.index.queries[0][0])
 
+    def test_B34_unspoken_items_without_quantity_are_asked(self):
+        """B34 (8단계 실측) 물품을 말하지 않은 도움 요청에 모델이 이름만 채운 물품(수량 0)을 내면, 카드 없이 물품을 묻는다.
+        다음 턴에는 사용자가 말한 물품만 카드에 담는다. (수정 전: llm_invalid_output)"""
+        names = ["일반 음식", "과일", "채소", "육류", "해산물", "유제품", "과자"] + ["주스"] * 13
+        raw = model(intent="request_caregiver_help", category="daily_necessities", items=[item(n, 0, "개") for n in names])
+        for message in ("장보기가 힘들어요. 보호자에게 도움을 요청하고 싶어요.", "딸한테 뭐 좀 사다 달라고 부탁하고 싶어"):
+            with self.subTest(message=message):
+                asked = self.run_b({message: raw}, message)
+                self.assertEqual((asked["status"], asked["detail_code"]), ("needs_input", "missing_items"))
+                self.assertIsNone(asked["proposed_action"])
+                self.assertEqual(asked["conversation_state"]["pending_items"], [])
+                self.assertIn({"tool": "item_check", "status": "unspoken_items_ignored", "count": 20}, asked["tool_trace"])
+                reply = "우유 1개와 계란 1판이요"
+                card = self.run_b({reply: model(intent="request_caregiver_help", category="groceries",
+                                                items=[item("우유", 1, "개"), item("계란", 1, "판")])},
+                                  reply, state=asked["conversation_state"])
+                self.assertEqual(card["proposed_action"]["payload"]["items"], [item("우유", 1, "개"), item("계란", 1, "판")])
+        # 모델이 처음부터 물품을 비워 두면 무시한 물품이 없으므로 처리 기록도 남기지 않는다.
+        empty = self.run_b({}, "보호자에게 도움을 요청하고 싶어요", fake=FakeB(default=model(intent="request_caregiver_help")))
+        self.assertEqual(empty["detail_code"], "missing_items")
+        self.assertNotIn("item_check", [event["tool"] for event in empty["tool_trace"]])
+
+    def test_B35_other_unspoken_items_stay_errors(self):
+        """B35 말한 물품·수량이 섞였거나 진행 중인 물품이 있으면 빈 목록으로 보지 않고 기존처럼 오류로 끝낸다.
+        (말한 물품이 빠진 카드를 막는다. 모델이 도움 요청으로 보지 않은 말도 도움 요청으로 바꾸지 않는다)"""
+        ask = "보호자에게 도움을 요청하고 싶어요"
+        pending = {"turn": 1, "pending_category": "groceries", "pending_items": [item("우유", None, "")]}
+        juice = item("주스", 0, "개")
+        cases = (
+            ("말한 물품과 섞임", "우유가 필요하다고 보호자에게 부탁해 줘", [item("우유", 0, "개"), juice], None, "request_caregiver_help"),
+            ("모델 수량 있음", ask, [item("주스", 2, "개")], None, "request_caregiver_help"),
+            ("일부만 모델 수량 있음", ask, [juice, item("과자", 1, "개")], None, "request_caregiver_help"),
+            ("사용자가 수량을 말함", "달걀 두 개 사다 달라고 부탁해 줘", [item("계란", 0, "개")], None, "request_caregiver_help"),
+            ("진행 중인 물품 있음", "그것도 같이 부탁해 줘", [juice], pending, "request_caregiver_help"),
+            ("화제 전환으로 분류", ask, [juice], None, "out_of_scope"),
+            ("철회로 분류", ask, [juice], None, "withdraw"),
+            ("21개", ask, [juice] * 21, None, "request_caregiver_help"),
+        )
+        for name, message, items, state, intent in cases:
+            with self.subTest(name=name):
+                result = self.run_b({message: model(intent=intent, category="groceries", items=items)}, message, state=state)
+                self.assertEqual((result["status"], result["detail_code"]), ("llm_invalid_output", "understanding"))
+                self.assertIsNone(result["proposed_action"])
+                self.assertEqual(result["conversation_state"]["pending_items"], state["pending_items"] if state else [])
+                self.assertNotIn("item_check", [event["tool"] for event in result["tool_trace"]])
+
+    def test_B38_spoken_bag_and_bundle_units_stay_in_card(self):
+        """B38 (8단계 실측) '쌀 1포대'의 포대처럼 말한 단위가 카드의 물품과 전달 문장에 남는다. (수정 전: '쌀 1')
+        한 글자 단위는 '한 매장'처럼 다른 낱말을 수량으로 읽을 수 있어 추가하지 않는다."""
+        for text, name, quantity, unit in (("쌀 1포대를", "쌀", 1, "포대"), ("감자 두 자루를", "감자", 2, "자루"),
+                                           ("대파 3다발을", "대파", 3, "다발"), ("바나나 한 송이를", "바나나", 1, "송이")):
+            with self.subTest(unit=unit):
+                message = f"보호자에게 {text} 사다 달라고 부탁해 줘"
+                result = self.run_b({message: model(intent="request_caregiver_help", category="groceries",
+                                                    items=[item(name, quantity, unit)])}, message)
+                payload = result["proposed_action"]["payload"]
+                self.assertEqual(payload["items"], [item(name, quantity, unit)])
+                self.assertIn(f"{name} {quantity}{unit}", payload["message"])
+        self.assertEqual([(q["value"], q["unit"]) for q in b_living._quantities("한 매장에서 우유 2개 사다 줘")], [(2, "개")])
+
     def test_B06_confirmed_items_are_kept_across_turns(self):
         """B06 이전 턴에 확인한 수량은 다음 턴에 모델이 바꿔 말해도 유지된다."""
         first = self.run_b({"우유 두 개랑 계란 필요해": model(intent="request_caregiver_help", category="groceries",
@@ -396,6 +456,43 @@ class B_Errors(BCase):
         with mock.patch.dict(os.environ, tod.clean_env(OLLAMA_NUM_CTX="100"), clear=True):
             bad = b_living.run_living_support("생활지원 안내", index=self.index)
         self.assertEqual((bad["status"], bad["detail_code"]), ("tool_error", "ollama_configuration"))
+
+    def test_B36_truncated_answer_is_not_used(self):
+        """B36 (8단계 실측) 길이 제한으로 끝난 답(done_reason=length)은 JSON이 완전해 보여도 쓰지 않고, 다시 요청하지 않는다.
+        끝까지 생성한 답(stop)과 done_reason이 없는 답은 기존처럼 처리한다."""
+        message = "우유 두 개 사다 달라고 부탁해 줘"
+        whole = json.dumps(model(intent="request_caregiver_help", category="groceries", items=[item("우유", 2, "개")]),
+                           ensure_ascii=False)
+        previous = {"turn": 3, "pending_category": None, "pending_items": []}
+
+        def ask(content, **extra):
+            body = json.dumps({"message": {"content": content}, **extra}).encode("utf-8")
+            with mock.patch.dict(os.environ, tod.clean_env(), clear=True), \
+                    mock.patch.object(b_living, "urlopen", return_value=FakeResponse(body)) as sent:
+                result = b_living.run_living_support(message, index=self.index, conversation_state=previous)
+            check_living_result(result)
+            self.assertEqual((sent.call_count, result["usage"]["llm_calls"]), (1, 1))
+            return result
+
+        for content in (whole, whole[:60]):
+            with self.subTest(content=content[:20], length=len(content)):
+                cut = ask(content, done_reason="length")
+                self.assertEqual((cut["status"], cut["detail_code"], cut["message"]),
+                                 ("llm_invalid_output", "ollama_response", "ollama_output_truncated"))
+                self.assertIsNone(cut["proposed_action"])
+                self.assertEqual(cut["conversation_state"], previous)
+        for extra in ({"done_reason": "stop"}, {}):
+            with self.subTest(extra=extra):
+                self.assertEqual(ask(whole, **extra)["proposed_action"]["payload"]["items"], [item("우유", 2, "개")])
+
+    def test_B37_schema_limits_item_count(self):
+        """B37 (8단계 실측) 모델에 보내는 출력 형식은 물품 목록과 뺄 물품 목록을 명세의 물품 한도(20개)로 제한한다."""
+        body = json.dumps({"message": {"content": json.dumps(model())}}).encode("utf-8")
+        with mock.patch.dict(os.environ, tod.clean_env(), clear=True), \
+                mock.patch.object(b_living, "urlopen", return_value=FakeResponse(body)) as sent:
+            b_living.run_living_support("생활지원 안내", index=self.index)
+        fields = json.loads(sent.call_args.args[0].data.decode("utf-8"))["format"]["properties"]
+        self.assertEqual((fields["items"].get("maxItems"), fields["remove_items"].get("maxItems")), (20, 20))
 
     def test_B23_search_mode_and_unavailable_index(self):
         """B23 P9: 벡터 색인·단순 단어 검색을 tool_trace에 구분한다. 준비 실패 색인은 단어 검색으로 바꾸지 않고 tool_error."""
@@ -802,6 +899,26 @@ class G_GraphIntegration(ts.AgentCase):
         other = tsg.a_result(status="llm_invalid_output", route="error", answer="죄송해요.",
                              llm={"understanding": {"intent": "weather_question"}})
         self.assertEqual(self.say(self.make(a_runner=ts.FakeA(other)), "비 와?")["debug"]["feature"], "A")
+
+    def test_G13_unspoken_items_continue_to_approval(self):
+        """G13 (8단계 실측) A → B에서 모델이 말하지 않은 물품만 채워도 B 상담이 이어지고, 승인 전 기록은 0, 승인 뒤에는 1줄이다."""
+        message, reply = "장보기가 힘들어요. 보호자에게 도움을 요청하고 싶어요.", "우유 1개와 계란 1판이요"
+        self.fake_b.outputs[message] = model(intent="request_caregiver_help", category="daily_necessities",
+                                             items=[item("주스", 0, "개")] * 20)
+        self.fake_b.outputs[reply] = model(intent="request_caregiver_help", category="groceries",
+                                           items=[item("우유", 1, "개"), item("계란", 1, "판")])
+        self.use(ts.ScheduleLLM(understanding={message: tod.u(intent="living_support", user_goal="장보기")}))
+        graph = self.make()
+        asked = self.say(graph, message)
+        self.assertEqual((asked["active_feature"], asked["debug"]["status"]), ("B", "needs_input"))
+        self.assertIsNone(asked["pending"])
+        view = self.say(graph, reply)
+        self.assertIsNotNone(view["pending"])
+        self.assertEqual(self.lines(), [])
+        for _ in range(2):
+            sg.press_button(graph, self.thread, "approve", view["pending"]["action_id"])
+        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(json.loads(self.lines()[0])["action_id"], view["pending"]["action_id"])
 
     def test_G11_create_app_wiring_without_device(self):
         """G11 create_app 연결: 색인 실패 시 사용 불가 색인, 기록 경로 묶음, 환경변수 보존 (장치·색인은 가짜)"""

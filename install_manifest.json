@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "note": "verified_on이 비어 있으면 아직 실제로 확인하지 않은 후보다. 설치하기 전에 사용자에게 알린다.",
+  "python": {
+    "version": "3.14.6",
+    "url": "https://www.python.org/ftp/python/3.14.6/python-3.14.6-amd64.exe",
+    "download_bytes": 30774112,
+    "signer": "Python Software Foundation",
+    "installed_bytes": 209715200,
+    "verified_on": []
+  },
+  "ui": {
+    "lock": "requirements-ui.lock.txt",
+    "installed_bytes": 429496729,
+    "source": "https://pypi.org/simple",
+    "verified_on": [
+      "Windows 11 · Python 3.14.6"
+    ],
+    "download_bytes": 75497472
+  },
+  "backend": {
+    "requirements": "requirements.txt",
+    "lock": "requirements-backend.lock.txt",
+    "source": "https://pypi.org/simple",
+    "verified_on": [
+      "Windows 11 · Python 3.14.6"
+    ],
+    "download_bytes": 183500800
+  },
+  "torch": {
+    "intel_arc": {
+      "version": "2.15.0+xpu",
+      "index": "https://download.pytorch.org/whl/xpu",
+      "download_bytes": 784513107,
+      "installed_bytes": 6442450944,
+      "verified_on": [
+        "Windows 11 · Python 3.14.6 · Intel Arc 140T"
+      ],
+      "extra_download_bytes": 703594496
+    },
+    "nvidia": {
+      "version": "2.15.0+cu132",
+      "index": "https://download.pytorch.org/whl/cu132",
+      "download_bytes": 2115653661,
+      "installed_bytes": 8589934592,
+      "verified_on": [],
+      "extra_download_bytes": 0
+    },
+    "cpu": {
+      "version": "2.15.0+cpu",
+      "index": "https://download.pytorch.org/whl/cpu",
+      "download_bytes": 128631133,
+      "installed_bytes": 3221225472,
+      "verified_on": [],
+      "extra_download_bytes": 0
+    }
+  },
+  "ollama": {
+    "version": "0.40.19",
+    "url": "https://github.com/ollama/ollama/releases/download/v0.40.19/ollama-windows-amd64.zip",
+    "download_bytes": 1718318809,
+    "sha256": "0114b9f103d783b96f14390cf7f11d0fa360040b3ee9941f370fdee503cca308",
+    "installed_bytes": 2469606195,
+    "verified_on": {
+      "intel_arc": [
+        "Windows 11 · Intel Arc 140T(Vulkan)"
+      ],
+      "nvidia": [],
+      "cpu": []
+    }
+  },
+  "qwen": {
+    "name": "qwen2.5:3b",
+    "digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+    "download_bytes": 1929912432,
+    "source": "https://registry.ollama.ai"
+  },
+  "minilm": {
+    "repo": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+    "files": [
+      "1_Pooling/config.json",
+      "config.json",
+      "config_sentence_transformers.json",
+      "model.safetensors",
+      "modules.json",
+      "sentence_bert_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json"
+    ],
+    "model_sha256": "eaa086f0ffee582aeb45b36e34cdd1fe2d6de2bef61f8a559a1bbc9bd955917b",
+    "download_bytes": 479725122,
+    "source": "https://huggingface.co"
+  }
+}

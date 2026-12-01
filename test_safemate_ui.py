@@ -5,23 +5,29 @@
 - W층: Gradio 구성 (이벤트 비공개, 변경 작업 줄 하나·한 번만 실행, 분석 끔, 미리보기 날짜별 일정)
 - P층(화면 쪽): BackendClient가 가짜 백엔드 자식 프로세스와 통신 — 요청 번호 짝, 늦은 응답 무시, 백엔드 종료·무응답 감지,
   화면 대기 한도에서 재전송하지 않음. --with-backend를 붙이면 실제 ui_backend(.venv-xpu)와 한 번 왕복한다.
+- L층: (8단계) 실행기용 선택 옵션 — 쓰지 않으면 기존과 같음, 백엔드에만 적용, GPU 막힘 알림과 해제
 실행: .venv-ui\\Scripts\\python.exe test_safemate_ui.py -v [--with-backend]
 """
 
 # %% 공통 라이브러리와 실행 옵션
 from __future__ import annotations
 
+import io
 import json
 import os
+import re
+import shutil
 import sys
 import tempfile
 import textwrap
 import threading
 import time
+import types
 import unittest
 import uuid
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")   # 이 테스트 프로세스에서만 (전역 설정 변경 아님)
 
@@ -226,6 +232,138 @@ class P_Client(unittest.TestCase):
         client = self.client("silent")
         client.last_alive -= ui_client.ALIVE_GAP + 1
         self.assertFalse(client.alive)
+
+
+# %% L층: (8단계) 실행기용 선택 옵션
+# 핵심 요약: 옵션을 쓰지 않으면 백엔드 실행 방법이 기존과 같다. 막힘 알림과 해제는 실행기만 쓴다.
+GUARD_BACKEND = textwrap.dedent("""
+    import json, os, sys
+    def send(obj):
+        sys.stdout.buffer.write((json.dumps(obj) + "\\n").encode()); sys.stdout.buffer.flush()
+    print("stderr test", file=sys.stderr, flush=True)
+    send({"type": "hello", "protocol": 1})
+    send({"type": "ready", "status": {"level": "ok", "text": ""}, "run_id": "t", "facts": {"args": sys.argv[1:],
+          "mark": os.environ.get("SM_TEST_MARK"), "path": "PATH" in os.environ}})
+    answers = [{"unlocked": False, "state": "not_loaded"}, {"unlocked": True, "state": "gpu_memory_full"}]
+    for line in sys.stdin.buffer:
+        req = json.loads(line)
+        if req["op"] == "shutdown":
+            send({"id": req["id"], "ok": True, "result": {}}); break
+        if req["op"] == "lock":
+            send({"type": "gpu_guard", "state": "not_loaded"})
+            send({"id": req["id"], "ok": True, "result": {}})
+        elif req["op"] == "gpu_unlock" and answers:
+            send({"id": req["id"], "ok": True, "result": answers.pop(0)})
+        else:
+            send({"id": req["id"], "ok": False, "code": "unknown_op", "executed": False, "message": "x"})
+""")
+
+
+class L_LauncherOptions(unittest.TestCase):
+    def popen(self, **options) -> tuple[tuple, dict]:
+        """실제로 실행하지 않고 Popen에 넘긴 값만 확인한다."""
+        client = ui_client.BackendClient(sys.executable, "xpu", **options)
+        with mock.patch.object(ui_client.subprocess, "Popen", side_effect=OSError("실행하지 않음")) as popen, \
+                self.assertRaises(OSError):
+            client.start()
+        return popen.call_args.args, popen.call_args.kwargs
+
+    def test_L01_defaults_are_unchanged(self):
+        """L-01 옵션이 없으면 인자·환경·stderr·창 설정이 기존과 같다"""
+        args, options = self.popen()
+        self.assertEqual(args[0], [sys.executable, str(ui_client.BACKEND_SCRIPT), "--device", "xpu"])
+        self.assertIsNone(options["stderr"])
+        self.assertEqual(options["env"], dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1"))
+        self.assertEqual(options["creationflags"], ui_client.subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+
+    def test_L02_options_reach_only_the_backend(self):
+        """L-02 추가 인자·환경변수·로그·창 숨김은 백엔드에만 적용하고, 현재 환경과 넘긴 값은 바꾸지 않는다"""
+        given, before = {"ONLY": "1"}, dict(os.environ)
+        with tempfile.TemporaryDirectory(prefix="SafeMate 시험 ") as name:
+            log = Path(name) / "로그 폴더" / "backend.log"
+            args, options = self.popen(extra_args=["--require-gpu"], env=given, log_path=log, hide_window=True)
+            self.assertTrue(options["stderr"].closed)            # 실행하지 못해도 로그 파일을 닫는다
+        self.assertEqual(args[0][-3:], ["--device", "xpu", "--require-gpu"])
+        self.assertEqual(options["env"], {"ONLY": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+        if os.name == "nt":
+            self.assertTrue(options["creationflags"] & ui_client.subprocess.CREATE_NO_WINDOW)
+        self.assertEqual((given, dict(os.environ)), ({"ONLY": "1"}, before))
+
+    def test_L03_log_lock_notice_and_unlock(self):
+        """L-03 실제 자식 프로세스: 한글·공백 경로에 로그를 남기고, 막힘 알림을 받고, 풀렸다는 답이 와야만 해제로 본다"""
+        with tempfile.TemporaryDirectory(prefix="SafeMate 시험 ", ignore_cleanup_errors=True) as name:
+            script, log = Path(name) / "가짜 백엔드.py", Path(name) / "로그 폴더" / "backend.log"
+            script.write_text(GUARD_BACKEND, encoding="utf-8")
+            client = ui_client.BackendClient(sys.executable, "xpu", extra_args=["--require-gpu"], log_path=log,
+                                             env=dict(os.environ, SM_TEST_MARK="확인"), hide_window=True)
+            with mock.patch.object(ui_client, "BACKEND_SCRIPT", script):
+                info = client.start(wait=30)
+            try:
+                self.assertEqual(info["facts"], {"args": ["--device", "xpu", "--require-gpu"], "mark": "확인", "path": True})
+                self.assertFalse(client.gpu_locked.is_set())
+                client.call("lock")
+                self.assertEqual((client.gpu_locked.wait(5), client.gpu_lock_state), (True, "not_loaded"))
+                self.assertFalse(client.unlock_gpu())            # 아직 GPU에 없다는 답: 막힌 상태 유지
+                self.assertTrue(client.gpu_locked.is_set())
+                self.assertTrue(client.unlock_gpu())
+                self.assertFalse(client.gpu_locked.is_set())
+                client.call("lock")
+                self.assertFalse(client.unlock_gpu())            # 거절 응답도 해제가 아니다
+                self.assertTrue(client.gpu_locked.is_set())
+            finally:
+                client.close()
+            self.assertIn("stderr test", log.read_text(encoding="utf-8"))
+        self.assertNotIn("SM_TEST_MARK", os.environ)
+        with self.assertRaises(ui_client.BackendGone):           # 백엔드가 끝났으면 막힌 상태를 유지한다
+            client.unlock_gpu()
+        self.assertTrue(client.gpu_locked.is_set())
+
+    def test_L05_launch_waits_unless_told_not_to(self):
+        """L-05 (8-2) 화면은 기본값이면 기존처럼 기다리고, block=False일 때만 바로 돌아온다. 주소와 공유 설정은 항상 같다"""
+        calls = []
+        for options in ({}, {"block": True}, {"block": False}):
+            demo = mock.Mock()
+            ui.launch(demo, port=7999, **options)
+            calls.append(demo.launch.call_args.kwargs)
+        self.assertEqual([call.pop("prevent_thread_lock") for call in calls], [False, False, True])
+        for call in calls:
+            self.assertEqual((call["server_name"], call["share"], call["inbrowser"], call["server_port"]), ("127.0.0.1", False, False, 7999))
+            self.assertEqual(set(call), set(calls[0]))
+
+    def test_L06_start_can_be_cancelled(self):
+        """L-06 (8-2) 준비를 기다리는 중 취소하면 바로 끝난다. 이미 준비된 백엔드에는 적용되지 않는다"""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
+            script = Path(name) / "slow.py"
+            script.write_text("import time; time.sleep(60)", encoding="utf-8")
+            client = ui_client.BackendClient(sys.executable, "xpu", hide_window=True)
+            threading.Timer(0.5, client.cancel_start).start()
+            begun = time.monotonic()
+            with mock.patch.object(ui_client, "BACKEND_SCRIPT", script), self.assertRaises(ui_client.BackendGone):
+                client.start(wait=30)
+            with mock.patch.object(sys, "stderr", io.StringIO()):
+                client.close(0)
+            self.assertLess(time.monotonic() - begun, 10)
+            self.assertEqual((client.forced, client.proc.poll() is not None), (True, True))
+        ready = ui_client.BackendClient(sys.executable)
+        ready.ready_info = {"type": "ready"}
+        ready.cancel_start()
+        self.assertEqual((ready.cancelled, ready.ready.is_set(), ready.forced), (False, False, False))
+
+    def test_L07_lock_needs_a_clear_answer(self):
+        """L-07 (8-2) 막혔는지 분명한 응답만 믿고, 거절되거나 값이 이상하면 예외로 알린다"""
+        client = ui_client.BackendClient(sys.executable)
+        for answer, wanted in (({"locked": True}, True), ({"locked": False}, False)):
+            with mock.patch.object(client, "call", return_value={"ok": True, "result": answer}) as call:
+                self.assertIs(client.lock_gpu(), wanted)
+            self.assertEqual(call.call_args.args[0], "gpu_lock")
+        for response in ({"ok": False, "code": "unknown_op"}, {"ok": True, "result": {"locked": "yes"}}, {"ok": True, "result": None}):
+            with mock.patch.object(client, "call", return_value=response), self.assertRaises(RuntimeError):
+                client.lock_gpu()
+
+    def test_L04_browser_cannot_unlock(self):
+        """L-04 화면 컨트롤러와 화면 코드에는 차단 해제 작업이 없다"""
+        self.assertFalse([name for name in dir(ui_client.BackendController) if "gpu" in name or "unlock" in name])
+        self.assertNotIn("unlock", Path(ui.__file__).read_text(encoding="utf-8"))
 
 
 # %% O층: 변경 작업의 결과 구분 (성공 · 실행 전 거절 · 보내지 않음 · 결과 미확인)
@@ -880,13 +1018,228 @@ class Q_PanelRace(unittest.TestCase):
         other.settle()
 
 
+# %% X층: (8단계) 프로그램 종료
+# 핵심 요약: 확인한 화면에서 일회용 확인값으로 확인했을 때만 종료를 한 번 요청한다. 주소·확인값이 하나라도 다르면 요청하지 않는다.
+def stop_request(page: str = "a" * 10, host: str | None = "127.0.0.1:7860", origin: str | None = "http://127.0.0.1:7860"):
+    headers = {key: value for key, value in (("host", host), ("origin", origin)) if value is not None}
+    return types.SimpleNamespace(session_hash=page, headers=headers)
+
+
+class X_StopGate(unittest.TestCase):
+    def setUp(self):
+        self.stops = []
+        self.gate = ui.StopGate(lambda: self.stops.append(1), lambda: 7860)
+        patcher = mock.patch.object(ui, "STOP_DELAY", 0.01)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def stopped(self, wait: float = 0.3) -> int:
+        time.sleep(wait)
+        return len(self.stops)
+
+    def test_X01_button_only_with_launcher(self):
+        """X-01 실행기가 없으면(app.py 직접 실행·미리보기) 종료 버튼과 확인 화면을 만들지 않는다"""
+        names = {"sm-nav-stop", "sm-stop-box", "sm-stop-code", "sm-stop-yes", "sm-stop-no"}
+
+        def ids(demo):
+            return {getattr(b, "elem_id", None) for b in demo.blocks.values()}
+        self.assertFalse(names & ids(ui.build_ui(SlowPanelController())))
+        self.assertFalse(names & ids(ui.build_ui(ui_preview.PreviewController(), preview=True, preview_states=ui_preview.PREVIEW_STATES)))
+        self.assertLessEqual(names, ids(ui.build_ui(SlowPanelController(), on_stop=lambda: None)))
+
+    def test_X02_opening_or_cancelling_never_stops(self):
+        """X-02 확인 화면을 열거나 취소하는 것만으로는 종료하지 않고, 취소한 확인값은 다시 쓸 수 없다"""
+        code = self.gate.open(stop_request())
+        self.assertRegex(code, r"^[0-9a-f]{32}$")
+        self.gate.cancel("a" * 10)
+        self.assertFalse(self.gate.confirm(stop_request(), code))
+        self.assertNotEqual(self.gate.open(stop_request()), code)
+        self.assertEqual(self.stopped(), 0)
+
+    def test_X03_same_code_stops_only_once(self):
+        """X-03 같은 확인값을 동시에 10번 써도 종료 요청은 한 번이고, 그 뒤에는 새 확인값을 주지 않는다"""
+        code, other = self.gate.open(stop_request()), self.gate.open(stop_request("b" * 10))
+        barrier, results = threading.Barrier(10), []
+
+        def press():
+            barrier.wait(5)
+            results.append(self.gate.confirm(stop_request(), code))
+        threads = [threading.Thread(target=press) for _ in range(10)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual((results.count(True), len(results), self.stopped()), (1, 10, 1))
+        self.assertFalse(self.gate.confirm(stop_request("b" * 10), other))
+        self.assertIsNone(self.gate.open(stop_request("c" * 10)))
+        self.assertEqual(self.stopped(), 1)
+
+    def test_X04_wrong_codes_never_stop(self):
+        """X-04 틀린·빈·한글·문자열이 아닌 값, 다른 화면의 값, 만료된 값으로는 종료하지 않는다. 한 번 틀리면 그 확인값도 버린다"""
+        for wrong in ("", "0" * 32, "확인", None, 1, ["x"]):
+            with self.subTest(wrong=wrong):
+                code = self.gate.open(stop_request())
+                self.assertFalse(self.gate.confirm(stop_request(), wrong))
+                if isinstance(wrong, str):
+                    self.assertFalse(self.gate.confirm(stop_request(), code))
+        mine, other = self.gate.open(stop_request()), self.gate.open(stop_request("b" * 10))
+        self.assertFalse(self.gate.confirm(stop_request("b" * 10), mine))
+        self.assertFalse(self.gate.confirm(stop_request("c" * 10), other))
+        self.assertIsNone(self.gate.open(stop_request("")))
+        self.assertFalse(self.gate.confirm(stop_request(""), ""))
+        with mock.patch.object(ui, "STOP_CODE_SECONDS", -1.0):
+            expired = self.gate.open(stop_request("d" * 10))
+        self.assertFalse(self.gate.confirm(stop_request("d" * 10), expired))
+        self.assertEqual(self.stopped(), 0)
+
+    def test_X05_only_this_page_address_is_trusted(self):
+        """X-05 실제로 연 포트의 127.0.0.1·localhost 화면에서 보낸 요청만 믿는다. 주소가 다르면 확인값을 주지도, 쓰지도 않는다"""
+        for host in ("127.0.0.1:7860", "localhost:7860"):
+            self.assertTrue(self.gate.trusted(stop_request(host=host, origin=f"http://{host}")))
+        good = "127.0.0.1:7860"
+        bad = [("evil.example:7860", "http://evil.example:7860"), (good, "http://evil.example"), (good, "null"), (good, None),
+               (good, "https://127.0.0.1:7860"), (good, "http://localhost:7860"), (None, "http://127.0.0.1:7860"),
+               ("127.0.0.1:9999", "http://127.0.0.1:9999"), ("127.0.0.1", "http://127.0.0.1"),
+               ("127.0.0.1:7860.evil.example", "http://127.0.0.1:7860.evil.example"), ("192.168.0.2:7860", "http://192.168.0.2:7860")]
+        for host, origin in bad:
+            with self.subTest(host=host, origin=origin):
+                code = self.gate.open(stop_request())
+                self.assertIsNone(self.gate.open(stop_request("b" * 10, host, origin)))
+                self.assertFalse(self.gate.confirm(stop_request(host=host, origin=origin), code))
+        unknown = ui.StopGate(lambda: self.stops.append(1), lambda: None)
+        self.assertIsNone(unknown.open(stop_request(host="127.0.0.1:None", origin="http://127.0.0.1:None")))
+        self.assertEqual(self.stopped(), 0)
+
+    def test_X06_events_are_private_and_not_queued(self):
+        """X-06 종료 이벤트는 비공개이고 대기열·변경 작업 줄을 거치지 않으며, 다른 작업이 종료 버튼을 잠그지 않는다"""
+        demo = ui.build_ui(SlowPanelController(), on_stop=lambda: None)
+        by_id = {b._id: getattr(b, "elem_id", None) for b in demo.blocks.values()}
+        stop = [fn for fn in demo.fns.values() if any(by_id.get(t[0]) in ("sm-nav-stop", "sm-stop-yes", "sm-stop-no") for t in fn.targets)]
+        self.assertEqual(len([fn for fn in stop if fn.fn]), 3)
+        for fn in stop:
+            self.assertEqual((fn.queue, fn.trigger_mode, fn.api_visibility), (False, "once", "private"))
+        self.assertTrue(all(d["api_visibility"] == "private" for d in demo.config["dependencies"]))
+        for fn in demo.fns.values():
+            if fn.concurrency_id in ("sm-change", "sm-check", "sm-panel"):
+                self.assertFalse([o for o in fn.outputs if str(by_id.get(o._id)).startswith(("sm-nav-stop", "sm-stop"))])
+
+    def test_X07_text_explains_all_tabs_and_never_claims_done(self):
+        """X-07 확인 화면은 모든 탭·대화·저장·최대 대기 시간을 안내하고, 종료를 시작한 화면은 완료했다고 말하지 않는다"""
+        for words in ("모든 SafeMate 탭", "지금 대화는 다시 볼 수 없어요", "승인하지 않은 카드는 저장되지 않아요", "최대 120초", "확인하지 못할 수"):
+            self.assertIn(words, ui.STOP_ASK)
+        self.assertEqual(ui_client.SHUTDOWN_WAIT, 120.0)
+        for words in ("종료했", "완료", "끝났"):
+            self.assertNotIn(words, ui.STOP_STARTED)
+        self.assertIn("상태 창", ui.STOP_STARTED)
+
+
+class X_StopServer(unittest.TestCase):
+    """실제 Gradio 서버에 HTTP로 요청해 확인한다 (127.0.0.1에서만 연다)."""
+
+    def setUp(self):
+        self.stops = []
+        self.controller = SlowPanelController()
+        self.demo = ui.build_ui(self.controller, on_stop=lambda: self.stops.append(time.monotonic()))
+        _, url, _ = self.demo.launch(server_name="127.0.0.1", share=False, prevent_thread_lock=True, quiet=True,
+                                     ssr_mode=False, inbrowser=False)
+        self.addCleanup(self.demo.close)
+        self.url = url.rstrip("/")
+        self.ids = {getattr(b, "elem_id", None): b._id for b in self.demo.blocks.values()}
+
+    def index(self, elem_id: str) -> int:
+        return next(d["id"] for d in self.demo.config["dependencies"]
+                    if d["backend_fn"] and [list(t) for t in d["targets"]] == [[self.ids[elem_id], "click"]])
+
+    def click(self, elem_id: str, data: list | None = None, page: str = "page-a", **headers) -> str:
+        body = {"data": data or [], "event_data": None, "fn_index": self.index(elem_id), "session_hash": page, "trigger_id": None}
+        sent = {"Origin": self.url, **{key.title(): value for key, value in headers.items()}}
+        reply = httpx.post(self.url + "/gradio_api/run/predict", json=body, timeout=10,
+                           headers={key: value for key, value in sent.items() if value is not None})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return json.dumps(reply.json()["data"], ensure_ascii=False)
+
+    def ask(self, page: str = "page-a", **headers) -> str:
+        found = re.findall(r'"([0-9a-f]{32})"', self.click("sm-nav-stop", page=page, **headers))
+        return found[0] if found else ""
+
+    def test_X10_message_arrives_before_one_stop(self):
+        """X-10 취소·다른 탭·다른 주소로는 종료하지 않는다. 확인하면 안내를 먼저 보낸 뒤 한 번만 종료를 요청한다"""
+        code = self.ask()
+        self.click("sm-stop-no")
+        self.assertIn("종료하지 않았어요", self.click("sm-stop-yes", [code]))
+        self.assertEqual(self.ask(origin="http://evil.example"), "")
+        self.assertEqual(self.ask(host="evil.example:80", origin="http://evil.example:80"), "")
+        code = self.ask()
+        self.assertIn("종료하지 않았어요", self.click("sm-stop-yes", [code], page="page-b"))
+        self.assertIn("종료하지 않았어요", self.click("sm-stop-yes", [code], origin="http://evil.example"))
+        self.assertIn("종료하지 않았어요", self.click("sm-stop-yes", [code], origin="null"))
+        time.sleep(ui.STOP_DELAY + 0.3)
+        self.assertEqual(self.stops, [])
+        answer = self.click("sm-stop-yes", [code])
+        arrived = time.monotonic()
+        self.assertIn("종료하고 있어요", answer)
+        for _ in range(3):
+            self.assertIn("종료하고 있어요", self.click("sm-stop-yes", [code]))
+        self.assertIn("종료하고 있어요", self.click("sm-nav-stop", page="page-b"))
+        time.sleep(ui.STOP_DELAY + 0.5)
+        self.assertEqual(len(self.stops), 1)
+        self.assertGreater(self.stops[0], arrived)
+
+    def test_X11_works_while_changes_run_and_queue_is_full(self):
+        """X-11 긴 변경 작업이 실행 중이고 대기열이 가득 차도 확인 화면과 종료가 바로 동작한다"""
+        self.controller.press_delay = 8.0
+        press = self.index("sm-approve")
+        answers = [httpx.post(self.url + "/gradio_api/queue/join", timeout=10, json={
+            "data": [None, "0" * 32, "1" * 32], "event_data": None, "fn_index": press, "session_hash": f"p{n}",
+            "trigger_id": None}).status_code for n in range(22)]
+        self.assertIn(503, answers)
+        started = time.monotonic()
+        self.assertIn("종료하고 있어요", self.click("sm-stop-yes", [self.ask()]))
+        self.assertLess(time.monotonic() - started, 3)
+        time.sleep(ui.STOP_DELAY + 0.5)
+        self.assertEqual(len(self.stops), 1)
+
+
+# P20용 시작 스크립트: 실제 ui_backend를 그대로 실행하되, 세션과 색인을 저장하는 위치만 시험용 폴더로 바꾼다.
+# 통신 채널을 분리한 뒤(claim_stdout)에 바꿔야 불러오는 모듈의 출력이 통신에 섞이지 않는다.
+ISOLATED_BACKEND = textwrap.dedent("""
+    import os, sys
+    from pathlib import Path
+    root, folder = Path(os.environ["SM_TEST_ROOT"]), Path(os.environ["SM_TEST_FOLDER"])
+    sys.path.insert(0, str(root))
+    import ui_backend
+    claim = ui_backend.claim_stdout
+    def claim_then_isolate():
+        stream = claim()
+        import living_rag, safety_rag, ui_session
+        ui_session.SESSIONS_DIR = folder / "ui_sessions"
+        living_rag.CACHE_DIR = folder / "living_chroma"
+        safety_rag.CACHE_DIR = folder / "chroma"
+        return stream
+    ui_backend.claim_stdout = claim_then_isolate
+    raise SystemExit(ui_backend.main())
+""")
+
+
 @unittest.skipUnless(WITH_BACKEND, "--with-backend 를 붙이면 실제 ui_backend(.venv-xpu)와 왕복합니다. (임베딩 장치 확인에 시간이 걸림)")
 class P_RealBackend(unittest.TestCase):
     def test_P20_real_backend_session_roundtrip(self):
-        """P-20 실제 백엔드: 시작 → 세션 열기 → 빈 입력 안내 → 일정 패널(오늘) → 정상 종료"""
-        client = ui_client.BackendClient(ROOT / ".venv-xpu" / "Scripts" / "python.exe", device="cpu")
-        info = client.start()
+        """P-20 실제 백엔드: 시작 → 세션 열기 → 빈 입력 안내 → 일정 패널(오늘) → 정상 종료
+        세션과 색인은 임시 폴더에 둔다(B 색인은 복사본). 실제 .safemate 폴더에는 쓰지 않는다."""
+        temp = tempfile.TemporaryDirectory(prefix="SafeMate 시험 ", ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        script = folder / "isolated_backend.py"
+        script.write_text(ISOLATED_BACKEND, encoding="utf-8")
+        ready_index = ROOT / ".safemate" / "living_chroma"
+        if ready_index.is_dir():
+            shutil.copytree(ready_index, folder / "living_chroma")
+        client = ui_client.BackendClient(ROOT / ".venv-xpu" / "Scripts" / "python.exe", device="cpu",
+                                         env=dict(os.environ, SM_TEST_ROOT=str(ROOT), SM_TEST_FOLDER=str(folder)))
+        with mock.patch.object(ui_client, "BACKEND_SCRIPT", script):
+            info = client.start()
         try:
+            self.assertTrue((folder / "ui_sessions" / info["run_id"]).is_dir())      # 임시 폴더를 실제로 썼는지 확인
             controller = ui_client.BackendController(client)
             sid, vm = controller.open_session()
             self.assertEqual(len(sid), 32)

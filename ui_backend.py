@@ -9,6 +9,8 @@
 - 정해진 작업 목록(op)만 받는다. 임의 함수 이름·파일 경로는 받지 않는다. 전송은 ASCII JSON(ensure_ascii=True).
 - 생존 신호: 5초마다 {"type": "alive", "busy": 처리 중 요청 id, "elapsed": 초}를 보낸다.
 - 표준 입력이 닫히면(화면 프로세스 종료) 새 작업을 받지 않고, 처리 중인 작업을 마친 뒤 스스로 끝난다.
+- (8단계 선택 옵션) --check-runtime: 준비 신호에 임베딩 장치와 A·B 설정을 함께 보낸다.
+  --require-gpu: 위 내용에 더해, 모델이 GPU에 없으면 새 질문을 막고 실행기에 알린다. 옵션이 없으면 기존과 같다.
 
 사용 (직접 실행하지 않음): python ui_backend.py --device auto
 """
@@ -29,6 +31,7 @@ MAX_TEXT = 2000
 ALIVE_SECONDS = 5.0
 CHANGE_OPS = ("open_session", "send", "press", "end_consultation", "new_conversation", "reset_demo")
 READ_OPS = ("startup_status", "recheck_ollama", "session_view", "panel", "close_session")
+GUARD_OPS = ("gpu_lock", "gpu_unlock")     # --require-gpu일 때만 받는다. 질문과 겹치지 않게 변경 줄에서 처리한다
 HEX32 = set("0123456789abcdef")
 
 
@@ -105,6 +108,9 @@ class Backend:
     def __init__(self, registry: Any, writer: Writer):
         self.registry = registry
         self.writer = writer
+        self.guard = getattr(registry.runtime, "gpu_guard", None)
+        if self.guard:
+            self.guard.on_lock = lambda state: writer.send({"type": "gpu_guard", "state": state})
         self.change_q: "queue.Queue[tuple[Any, str, dict] | None]" = queue.Queue()
         self.read_q: "queue.Queue[tuple[Any, str, dict] | None]" = queue.Queue()
         self.busy: dict[str, Any] = {"id": None, "since": 0.0}
@@ -130,7 +136,9 @@ class Backend:
                 "recheck_ollama": lambda a: self._recheck(),
                 "session_view": lambda a: self._session_view(a["session_id"]),
                 "panel": lambda a: r.panel(a["session_id"], a.get("kind"), a.get("day"), a.get("ref")),
-                "close_session": lambda a: r.close_session(a["session_id"])}
+                "close_session": lambda a: r.close_session(a["session_id"]),
+                "gpu_lock": lambda a: self.guard.lock_if_needed(),
+                "gpu_unlock": lambda a: self.guard.unlock()}
 
     def _session_view(self, session_id: str) -> Any:
         """세션의 현재 화면. 접수한 변경 작업이 남아 있으면(앞이나 뒤에 한 번이라도) 처리 중으로 알리고 토큰을 비운다."""
@@ -174,7 +182,8 @@ class Backend:
             self.writer.send({"id": rid, "ok": True, "result": {"stopping": True}})
             self.stop()
             return
-        if op not in CHANGE_OPS + READ_OPS:
+        change_ops = CHANGE_OPS + (GUARD_OPS if self.guard else ())
+        if op not in change_ops + READ_OPS:
             self._reject(rid, "unknown_op", "허용하지 않는 작업이에요.")
             return
         problem = check_args(op, args) if op != "open_session" else None
@@ -192,7 +201,7 @@ class Backend:
             self.inflight.add(rid)
             if op in CHANGE_OPS and isinstance(args, dict) and args.get("session_id"):
                 self.changing[args["session_id"]] = self.changing.get(args["session_id"], 0) + 1
-        (self.change_q if op in CHANGE_OPS else self.read_q).put((rid, op, args))
+        (self.change_q if op in change_ops else self.read_q).put((rid, op, args))
 
     def _lane(self, q: "queue.Queue", change: bool) -> None:
         handlers = self.handlers()
@@ -243,16 +252,25 @@ class Backend:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SafeMate 화면용 백엔드 (app.py가 실행)")
     parser.add_argument("--device", default="auto", choices=("auto", "cuda", "xpu", "cpu"))
+    parser.add_argument("--check-runtime", action="store_true", help="준비 신호에 임베딩 장치와 A·B 설정을 포함")
+    parser.add_argument("--require-gpu", action="store_true", help="모델이 GPU에 없으면 새 질문을 막음 (--device cuda·xpu 필요)")
     args = parser.parse_args(argv)
+    if args.require_gpu and args.device not in ("cuda", "xpu"):
+        parser.error("--require-gpu는 --device cuda 또는 xpu와 함께 써야 합니다.")
     writer = Writer(claim_stdout())
     writer.send({"type": "hello", "protocol": PROTOCOL_VERSION})
     log("[1/3] 임베딩 장치·B 색인·Ollama 상태를 확인하고 있어요. (처음 실행은 시간이 걸릴 수 있어요)")
     import ui_session    # 백엔드 모듈은 통신 채널을 분리한 뒤에 불러온다
     runtime = ui_session.UiRuntime.start(args.device)
+    if args.require_gpu:
+        runtime.gpu_guard = ui_session.GpuGuard()
     registry = ui_session.SessionRegistry(runtime)
     log(f"[2/3] 준비 결과: {runtime.status()['level']} · 실행 폴더 .safemate/ui_sessions/{runtime.run_id}")
     backend = Backend(registry, writer)
-    writer.send({"type": "ready", "status": runtime.status(), "run_id": runtime.run_id})
+    ready = {"type": "ready", "status": runtime.status(), "run_id": runtime.run_id}
+    if args.check_runtime or args.require_gpu:
+        ready["facts"] = runtime.facts()
+    writer.send(ready)
     stdin = sys.stdin.buffer
     while not backend.stopping.is_set():
         line = stdin.readline(MAX_REQUEST_BYTES + 1)
