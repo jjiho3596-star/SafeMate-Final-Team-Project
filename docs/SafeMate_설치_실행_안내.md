@@ -13,6 +13,7 @@ VS Code나 터미널 없이 설치하고 사용하는 방법이다. SafeMate는 
 | macOS, Linux | 이 설치 프로그램을 사용할 수 없음 |
 
 - 개발 PC에 이미 있던 Python, pip 캐시, AI 모델을 사용해 확인했다. Python 자동 설치와 모델의 새 다운로드는 아직 확인하지 않았다.
+- NVIDIA용 PyTorch는 CUDA 13.2용이다. [NVIDIA 공식 문서](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html)(2026-12-01 확인)에 따르면 드라이버 580 이상과 Turing 이후 GPU(예: GTX 16, RTX 20 이상)가 필요하다. 이 조건에 맞아도 SafeMate에서는 **미검증**이다.
 
 ## 2. 설치 (처음 한 번)
 
@@ -32,6 +33,7 @@ VS Code나 터미널 없이 설치하고 사용하는 방법이다. SafeMate는 
 | 임베딩 모델 MiniLM | 0.5GB |
 
 - 설치 뒤에는 더 많은 공간이 필요하다(Intel Arc용 PyTorch만 약 6.4GB). 실제로 필요한 공간은 설치 화면에서 확인한다.
+- 큰 항목을 모두 새로 준비하면 최대 다운로드는 NVIDIA 약 6.1GB, Intel Arc 약 5.5GB, CPU 약 4.2GB다. 설치 프로그램이 검사하는 남은 공간은 차례로 약 16.1GB, 14.1GB, 11.1GB다(이 줄의 1GB는 1024³바이트). Python, MiniLM, pip 임시 파일의 공간은 따로 필요하며, 모델과 임시 파일은 보통 `C:`에 저장된다.
 - 설치를 멈춰도 끝난 항목은 남고, 다시 실행하면 이어서 진행한다. 설치하기 전에 SafeMate를 종료한다.
 - 사용자·시스템 환경변수와 다른 Ollama의 설정은 바꾸지 않는다.
 
@@ -80,4 +82,4 @@ VS Code나 터미널 없이 설치하고 사용하는 방법이다. SafeMate는 
 
 ## 6. 개발자용 실행
 
-`app.py`로 직접 실행하는 방법은 [README](../README.md)에 있다. 이때는 Ollama를 직접 켜고 `Ctrl+C`로 종료하며, 웹 화면의 [프로그램 종료] 버튼은 나오지 않는다.
+`app.py`로 직접 실행하는 방법은 [개발자 문서](개발자_실행과_검증_기록.md)에 있다. 이때는 Ollama를 직접 켜고 `Ctrl+C`로 종료하며, 웹 화면의 [프로그램 종료] 버튼은 나오지 않는다.
